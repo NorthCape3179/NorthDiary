@@ -27,7 +27,7 @@ class PaperLetterTests(unittest.TestCase):
         self.assertEqual(w.property('colorTheme'), 'letter')
         self.assertFalse(w.property('darkTheme'))
         self.assertTrue(w.letter_footer.isVisible())
-        self.assertTrue(w.theme_combo.findData('letter') >= 0)
+        self.assertTrue(w.theme_actions['letter'].isChecked())
         self.assertFalse(w.radio_station.isVisible())
         self.assertFalse(w.timeline.radio_dial.isVisible())
         other = MainWindow(self.database)

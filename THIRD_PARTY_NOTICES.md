@@ -15,6 +15,8 @@ NorthDiary 原创部分使用 **AGPL-3.0-or-later**，见 LICENSE / COPYRIGHT。
 | libffi | 3.4.4 | MIT，见其源码 LICENSE | https://github.com/libffi/libffi/releases/tag/v3.4.4 |
 | SQLite | 3.51.0 | 公有领域；官方源码入口 | https://sqlite.org/2025/sqlite-src-3510000.zip |
 | libmpdec | 4.0.0 | BSD，见 CPython 源码 Modules/_decimal/libmpdec/LICENSE.txt | https://www.python.org/ftp/python/3.13.9/Python-3.13.9.tar.xz |
+| PyWinRT | runtime 4.1.0，Windows API 投影 4!10.0.28000.2957 | MIT，licenses/WinRT | https://github.com/pywinrt/pywinrt |
+| PixiJS | 见 scene/autumn/package-lock.json | MIT，场景第三方声明 | https://github.com/pixijs/pixijs |
 | PyInstaller bootloader | 6.22.3 | GPLv2-or-later 加 bootloader 例外 | https://github.com/pyinstaller/pyinstaller/tree/v6.22.3 |
 
 ## 源码与修改

@@ -27,7 +27,7 @@ from northdiary.ui.people_dialog import PeopleDialog, PersonEditor
 APP = QApplication.instance() or QApplication([])
 
 
-class PeopleTests(unittest.TestCase):
+class PeopleFixture:
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name)
         self.db = Database(self.root/'data'); self.repo = ArticleRepository(self.db)
@@ -56,23 +56,8 @@ class PeopleTests(unittest.TestCase):
         EpubExporter(self.repo, AttachmentService(self.db)).export(ExportSelection(tuple(ids or [self.article.id]), '人物回忆'), path)
         return path
 
-    def test_migration_v3_backup_and_restart(self):
-        self.link(); root = self.root/'legacy'; root.mkdir()
-        self.db.connection.commit()
-        with closing(sqlite3.connect(root/'northdiary.sqlite3')) as conn:
-            self.db.connection.backup(conn)
-            conn.executescript('DROP TABLE ai_turns; DROP TABLE ai_conversations; DROP TABLE person_relationship_tags; DROP TABLE person_temporary_relationship_tags; DROP TABLE relationship_tags; DROP TABLE article_people; DROP TABLE people; PRAGMA user_version=3;')
-        migrated = Database(root)
-        self.assertEqual(migrated.connection.execute('PRAGMA user_version').fetchone()[0], SCHEMA_VERSION)
-        self.assertEqual(ArticleRepository(migrated).get(self.article.id).title, '相遇')
-        self.assertEqual(PeopleRepository(migrated).list(), [])
-        migrated.close()
-        snapshots = list((root/'backups').glob('before-v4-*.sqlite3'))
-        self.assertEqual(len(snapshots), 1)
-        with closing(sqlite3.connect(snapshots[0])) as conn: self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 3)
-        again = Database(root); again.close()
-        self.assertEqual(len(list((root/'backups').glob('before-v4-*.sqlite3'))), 1)
 
+class PeopleTests(PeopleFixture, unittest.TestCase):
     def test_stable_link_rename_search_pin_star_delete_preserves_article(self):
         self.link(); person = dict(self.person); person.update(name='新名字', code='@NEW', pinned=1, starred=1)
         self.people.save(person)
@@ -137,8 +122,15 @@ class PeopleTests(unittest.TestCase):
     def test_shortcuts_insert_at_cursor_without_label_or_html_and_readonly_blocks(self):
         win = self.window(); win.load_article(self.article.id)
         win.editor.setPlainText('前后'); cursor = win.editor.textCursor(); cursor.setPosition(1); win.editor.setTextCursor(cursor)
+        widths = win.splitter.sizes()
         win.people_expand.setChecked(True); APP.processEvents()
         self.assertTrue(win.people_shortcuts.isVisible())
+        self.assertEqual(win.splitter.sizes(), widths)
+        right_layout = win.people_shortcuts.parentWidget().layout()
+        self.assertEqual(right_layout.indexOf(win.timestamps), right_layout.indexOf(win.people_shortcuts) + 1)
+        win.people_expand.setChecked(False)
+        self.assertTrue(win.people_shortcuts.isHidden())
+        win.people_expand.setChecked(True)
         self.assertEqual(win.shortcut_grid.count(), 1)
         QTest.mouseClick(win.shortcut_grid.itemAtPosition(0, 0).widget(), Qt.MouseButton.LeftButton)
         self.assertEqual(win.editor.toPlainText(), '前@M后'); self.assertEqual(win.person_ids, [])

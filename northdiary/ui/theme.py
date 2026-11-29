@@ -4,8 +4,6 @@ QWidget#sidebar { background: #e9ede7; border-radius: 12px; }
 QWidget#paper { background: #fffefa; border: 1px solid #e3e5dd; border-radius: 12px; }
 QWidget#properties { background: #f0f1eb; border-radius: 12px; }
 QWidget#photoPanel { background: transparent; }
-QWidget#articleTools { background: transparent; }
-QFrame#toolDivider { background: #e3e5dd; border: none; }
 QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0; }
 QToolButton:hover { background: #e0e8db; border-color: #c5d2c5; }
 QToolButton:pressed { background: #d3e2d2; border-color: transparent; }
@@ -30,7 +28,7 @@ QMenu::item { background: transparent; padding: 8px 16px; border-radius: 5px; }
 QMenu::item:selected { background: #dbe7d8; }
 QTableWidget { background: #fffefa; alternate-background-color: #f0f3ec; gridline-color: #e4e9df; selection-background-color: #dbe7d8; selection-color: #273b37; }
 QHeaderView::section { background: #e9eee5; color: #526959; border: none; padding: 8px; }
-QLineEdit#title { font-size: 25px; font-weight: 600; border: none; padding: 4px 2px; }
+QLineEdit#title { font-size: 28px; font-weight: 600; border: none; padding: 4px 2px; }
 QTextEdit { background: #fffefa; border: none; padding: 10px 2px; font-size: 16px; selection-background-color: #cfe0d2; }
 QPushButton { background: #fffefa; border: 1px solid #d4ddd1; border-bottom-color: #c5d2c5; border-radius: 8px; padding: 8px 12px; }
 QPushButton:hover { background: #f1f3ed; border-color: #7d9b89; }
@@ -68,13 +66,23 @@ QScrollBar::handle:vertical:hover { background: #7d9b89; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; border: none; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QToolButton#articleTool::menu-indicator, QToolButton#formatTool::menu-indicator { image: none; width: 0; }
+QToolButton#articleTool[splitMenu="true"]::menu-button { width: 15px; }
 QToolButton#articleTool:focus, QToolButton#formatTool:focus { border: 1px solid transparent; }
 QDialog { background: #f6f5f1; border: 1px solid #d4ddd1; }
+QWidget#mainDiaryHeader, QWidget#headerTools, QWidget#headerToolsClip, QWidget#headerToolButtons, QWidget#sceneControls {
+    background: transparent; border: none;
+}
+QWidget#sceneControls QPushButton { background: transparent; border: 1px solid transparent; border-radius: 13px; padding: 6px 10px; }
+QWidget#sceneControls QPushButton:enabled:hover { background: #e0e8db; border-color: #c5d2c5; }
+QWidget#sceneControls QPushButton:checked, QWidget#sceneControls QPushButton:pressed { background: #d3e2d2; border-color: #c5d2c5; }
 QWidget#windowTitleBar { background: #f6f5f1; border: none; border-bottom: 1px solid #e3e5dd; }
 QLabel#windowCaption { color: #75827a; font-size: 12px; background: transparent; }
 QToolButton#captionButton, QToolButton#captionClose { background: transparent; border: none; border-radius: 5px; padding: 0; }
 QToolButton#captionButton:hover { background: #e0e8db; }
 QToolButton#captionClose:hover { background: #c64848; }
+QToolButton#themePreviewCard { background: #fffefa; color: #273b37; border: 1px solid #d4ddd1; border-radius: 8px; padding: 4px; }
+QToolButton#themePreviewCard:checked { background: #e9eee7; border: 2px solid #315c4d; }
+QToolButton#themePreviewCard:hover, QToolButton#themePreviewCard:focus { border: 2px solid #7d9b89; }
 QWidget#formatToolbar { background: transparent; }
 QToolButton#formatTool { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 0; }
 QToolButton#formatTool:hover { background: #e0e8db; border-color: #c5d2c5; }
@@ -114,6 +122,7 @@ GRAY = {'#f6f5f1': '#ededee', '#273b37': '#35373b', '#e9ede7': '#e1e2e5', '#fffe
 
 from northdiary.ui.radio_theme import RADIO_COLORS, RADIO_STYLE
 from northdiary.ui.letter_theme import LETTER_COLORS, LETTER_STYLE
+from northdiary.ui.reference_themes import MOSS_COLORS, MOSS_STYLE, SHOWA_COLORS, SHOWA_STYLE
 
 RADIO = {**DARK, **RADIO_COLORS}
 
@@ -127,7 +136,8 @@ def theme_name(widget):
     return None
 
 def theme_mapping(dark, name=None):
-    return {'cream': CREAM, 'wine': WINE, 'burgundy': BURGUNDY, 'citrus': CITRUS, 'blue': BLUE, 'gray': GRAY, 'radio': RADIO, 'letter': LETTER_COLORS}.get(name, DARK if dark else {})
+    return {'cream': CREAM, 'wine': WINE, 'burgundy': BURGUNDY, 'citrus': CITRUS, 'blue': BLUE, 'gray': GRAY,
+            'radio': RADIO, 'letter': LETTER_COLORS, 'moss': MOSS_COLORS, 'showa': SHOWA_COLORS}.get(name, DARK if dark else {})
 
 
 def themed_css(css, dark, name=None):
@@ -197,7 +207,9 @@ def apply_theme(root, dark, name=None):
                             (QPalette.ColorRole.Highlight, '#dbe7d8'), (QPalette.ColorRole.HighlightedText, '#273b37')):
             palette.setColor(group, role, QColor(theme_mapping(dark, name).get(value, value)))
     root.setPalette(palette)
-    root.setStyleSheet(themed_css(STYLE, dark, name) + {'radio': RADIO_STYLE, 'letter': LETTER_STYLE}.get(name, ''))
+    root.setStyleSheet(themed_css(STYLE, dark, name) + {
+        'radio': RADIO_STYLE, 'letter': LETTER_STYLE, 'moss': MOSS_STYLE, 'showa': SHOWA_STYLE,
+    }.get(name, ''))
     for child in root.findChildren(QWidget):
         style_local(child, dark)
         QWidget.update(child)

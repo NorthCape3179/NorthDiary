@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import os
 import re
 import sys
 import zipfile
@@ -9,16 +10,23 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 TOP_FILES = {'LICENSE', 'COPYRIGHT', 'README.md', 'THIRD_PARTY_NOTICES.md',
              'requirements.txt', '.gitignore', 'AGENTS.md', 'main.py',
-             'start.cmd', 'start-demo.cmd', '使用说明.txt', '展示模式说明.txt'}
-TOP_DIRS = {'northdiary', 'tests', 'docs', 'packaging', 'licenses', 'scripts'}
-ALLOWED = {'.py', '.md', '.txt', '.cmd', '.spec', '.iss', '.png', '.ico', '.json'}
+             'start.cmd', '使用说明.txt'}
+TOP_DIRS = {'northdiary', 'tests', 'docs', 'packaging', 'licenses', 'scene'}
+ALLOWED = {'.py', '.md', '.txt', '.cmd', '.spec', '.iss', '.png', '.ico', '.json', '.css', '.html', '.js', '.mjs', '.ts', '.svg', '.ttf'}
 SECRET = re.compile(rb'(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)')
 
 
 def make_bundle(destination):
     destination = Path(destination).resolve()
     entries = []
-    for file in sorted(ROOT.rglob('*')):
+    files = [ROOT / name for name in TOP_FILES]
+    for directory in sorted(TOP_DIRS):
+        for parent, subdirs, names in os.walk(ROOT / directory):
+            subdirs[:] = sorted(name for name in subdirs if name not in {
+                '__pycache__', 'node_modules', 'dist', 'build', '.venv', '.git', '.vite', 'coverage'
+            } and not (Path(parent) / name).is_symlink())
+            files.extend(Path(parent) / name for name in names)
+    for file in sorted(files):
         if not file.is_file():
             continue
         relative = file.relative_to(ROOT)

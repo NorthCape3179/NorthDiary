@@ -44,7 +44,8 @@ class DataLocationDialog(QDialog):
         cancel=QPushButton('暂不启动');cancel.clicked.connect(self.reject);layout.addWidget(cancel)
 
     def browse(self, existing):
-        path=QFileDialog.getExistingDirectory(self,'选择已有日记数据文件夹' if existing else '选择新的空数据文件夹')
+        title = '选择已有日记数据文件夹' if existing else '选择新的空数据文件夹'
+        path = QFileDialog.getExistingDirectory(self, title, str(self.default_root.parent))
         if path:self.choose(path,existing)
 
     def choose(self,path,existing=False):

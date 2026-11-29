@@ -23,6 +23,14 @@ def ui_icon(kind, widget):
             p.drawLine(9 if kind == 'indent' and y in (10, 15) else 4, y, end, y)
         if kind == 'indent':
             p.drawLine(3, 10, 6, 12); p.drawLine(6, 12, 3, 14)
+    elif kind in ('align-center', 'align-right', 'align-justify'):
+        for y in (5, 10, 15, 20):
+            if kind == 'align-justify' or y in (5, 15):
+                p.drawLine(4, y, 20, y)
+            elif kind == 'align-center':
+                p.drawLine(7, y, 17, y)
+            else:
+                p.drawLine(10, y, 20, y)
     elif kind == 'save':
         p.drawRoundedRect(4, 3, 16, 18, 2, 2)
         p.drawRect(8, 3, 8, 6); p.drawRect(8, 14, 8, 7)
@@ -36,6 +44,17 @@ def ui_icon(kind, widget):
     elif kind == 'theme':
         p.drawEllipse(4, 4, 16, 16)
         p.setBrush(color('#526959', widget)); p.drawPie(4, 4, 16, 16, 90*16, 180*16)
+    elif kind == 'folder':
+        folder = QPainterPath()
+        folder.moveTo(3, 7)
+        folder.lineTo(3, 5)
+        folder.lineTo(9, 5)
+        folder.lineTo(12, 8)
+        folder.lineTo(21, 8)
+        folder.lineTo(21, 19)
+        folder.lineTo(3, 19)
+        folder.closeSubpath()
+        p.drawPath(folder)
     elif kind == 'settings':
         for x, y in ((6, 8), (12, 16), (18, 10)):
             p.drawLine(x, 3, x, y-3); p.drawLine(x, y+3, x, 21)

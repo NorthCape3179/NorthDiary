@@ -27,7 +27,7 @@ class MidnightRadioTests(unittest.TestCase):
         self.assertTrue(w.property('darkTheme'))
         self.assertTrue(w.timeline.radio_dial.isVisible())
         self.assertTrue(w.radio_station.isVisible())
-        self.assertEqual(w.timeline.height(), 56)
+        self.assertEqual(w.timeline.height(), 64)
         self.assertEqual(color('#315c4d', w).name(), '#81c8cc')
         other = MainWindow(self.database)
         try:
@@ -37,7 +37,7 @@ class MidnightRadioTests(unittest.TestCase):
         w.set_theme(False)
         self.assertFalse(w.timeline.radio_dial.isVisible())
         self.assertFalse(w.radio_station.isVisible())
-        self.assertEqual(w.timeline.height(), 40)
+        self.assertEqual(w.timeline.height(), 50)
         w.set_theme(True)
         self.assertEqual(w.property('colorTheme'), 'radio')
 

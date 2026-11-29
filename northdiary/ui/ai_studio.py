@@ -12,6 +12,7 @@ from northdiary.ui.controls import ComboBox
 from northdiary.services.deepseek import DEFAULT_MODELS, DeepSeekClient
 from northdiary.services.ai_tasks import STORY_FIELDS, STORY_STEPS, decode_story, encode_story, instruction_field
 from northdiary.ui.chat_transcript import ChatTranscript
+from northdiary.ui.reference_themes import STUDIO_RAIL_STYLE
 
 
 MODES = {
@@ -67,7 +68,7 @@ QScrollBar:horizontal { background: transparent; height: 8px; margin: 0; }
 QScrollBar::handle:horizontal { background: #c5d2c5; min-width: 28px; border-radius: 4px; }
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
 QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }
-'''
+''' + STUDIO_RAIL_STYLE
 
 
 def text(value, name=None):

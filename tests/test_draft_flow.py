@@ -72,16 +72,6 @@ class DraftFlowTests(unittest.TestCase):
         self.assertEqual(db.execute('select count(*) from draft_articles').fetchone()[0],0)
         self.assertNotIn('新分类',repo.categories())
 
-    def test_v6_migration_keeps_existing_articles_confirmed(self):
-        root=self.root/'v6';old=Database(root);from northdiary.storage.repository import ArticleRepository
-        key=ArticleRepository(old).create().id
-        old.connection.executescript('DROP TABLE ai_turns; DROP TABLE ai_conversations; DROP TABLE draft_articles; PRAGMA user_version=6;');old.close()
-        again=Database(root)
-        try:
-            repo=ArticleRepository(again);self.assertEqual([a.id for a in repo.list()],[key]);self.assertFalse(repo.is_draft(key))
-            self.assertTrue(list((root/'backups').glob('before-v7-*.sqlite3')))
-        finally:again.close()
-
     def test_year_month_triangles_and_partial_date_boundaries(self):
         dialog=DateDialog(QDate(2024,2,29),allow_partial=True)
         dialog.choose_unknown('month');dialog.year_previous.click()

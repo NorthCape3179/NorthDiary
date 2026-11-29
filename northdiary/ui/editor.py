@@ -1,6 +1,10 @@
+import re
+
 from PySide6.QtCore import Signal, Qt, QTimer, QRectF, QPointF, QEvent
-from PySide6.QtGui import QTextDocument, QTextCharFormat, QColor, QTextCursor, QFont, QFontMetricsF, QPainter, QPen
+from PySide6.QtGui import QTextDocument, QTextBlockFormat, QTextCharFormat, QTextFormat, QColor, QTextCursor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QTextEdit
+from northdiary.services.typography import DIARY_LINE_HEIGHT, DIARY_LETTER_SPACING
+from northdiary.ui.wheel_scroll import SmoothWheelScroll
 
 
 class ArticleEditor(QTextEdit):
@@ -8,6 +12,7 @@ class ArticleEditor(QTextEdit):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.wheel_scroll = SmoothWheelScroll(self)
         self._preserve_document_font = True
         self.end_marker_visible = False
         self._updating_end_range = False
@@ -54,14 +59,44 @@ class ArticleEditor(QTextEdit):
 
     def load_body(self, source, default_font):
         """Each saved document owns its typography; preferences seed new entries."""
-        from PySide6.QtGui import QTextCharFormat
-        self.document().setDefaultFont(default_font)
+        self.wheel_scroll.stop()
+        document = self.document()
+        font = QFont(default_font)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, DIARY_LETTER_SPACING)
+        document.setDefaultFont(font)
         self.setCurrentCharFormat(QTextCharFormat())
+        # Older Qt saves serialized the former default in the document body.
+        if source and 'name="qrichtext"' in source:
+            source = re.sub(r'(<body style="[^"]*?;)\s*letter-spacing:0\.5px;', r'\1', source, count=1)
         self.setHtml(source or '')
         if not source:
-            self.document().setDefaultFont(default_font)
+            document.setDefaultFont(font)
             self.setCurrentCharFormat(QTextCharFormat())
+        self.apply_default_line_height()
         self.refresh_link_colors()
+
+    def apply_default_line_height(self):
+        document = self.document()
+        cursor = QTextCursor(document)
+        spacing = QTextBlockFormat()
+        spacing.setLineHeight(DIARY_LINE_HEIGHT, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        cursor.beginEditBlock()
+        block = document.begin()
+        while block.isValid():
+            if not block.blockFormat().hasProperty(QTextFormat.Property.LineHeight):
+                cursor.setPosition(block.position())
+                cursor.mergeBlockFormat(spacing)
+            block = block.next()
+        cursor.endEditBlock()
+        # Loading applies defaults before the user starts editing.
+        document.clearUndoRedoStacks()
+        document.setModified(False)
+
+    def toHtml(self):
+        # Qt serializes the actual underline on inner spans, but its HTML
+        # reader underlines links by default when the outer tag has no style.
+        return re.sub(r'<a href="[^"]*">', lambda tag: tag[0][:-1] + ' style="text-decoration:none">',
+                      super().toHtml())
 
     def set_end_marker_visible(self, visible):
         self.end_marker_visible = bool(visible)
@@ -87,6 +122,26 @@ class ArticleEditor(QTextEdit):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, '_end_timer'): self._queue_end_range()
+
+    def wheelEvent(self, event):
+        native_modifiers = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        if event.modifiers() & native_modifiers or self.verticalScrollBar().isSliderDown():
+            self.wheel_scroll.stop()
+        elif self.wheel_scroll.handle(event):
+            return
+        super().wheelEvent(event)
+
+    def keyPressEvent(self, event):
+        self.wheel_scroll.stop()
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        self.wheel_scroll.stop()
+        super().mousePressEvent(event)
+
+    def hideEvent(self, event):
+        self.wheel_scroll.stop()
+        super().hideEvent(event)
 
     def scrollContentsBy(self, dx, dy):
         super().scrollContentsBy(dx, dy)
@@ -134,20 +189,41 @@ class ArticleEditor(QTextEdit):
             return
         super().mouseReleaseEvent(event)
 
+    def paragraph_blocks(self, *, whole_document=False):
+        cursor = self.textCursor()
+        document = self.document()
+        if not cursor.hasSelection() and not whole_document:
+            yield cursor.block()
+            return
+        start = cursor.selectionStart() if cursor.hasSelection() else 0
+        end = cursor.selectionEnd() if cursor.hasSelection() else document.characterCount()
+        block = document.findBlock(start)
+        while block.isValid() and block.position() < end:
+            yield block
+            block = block.next()
+
+    def paragraphs_indented(self):
+        return all(block.blockFormat().textIndent() != 0
+                   for block in self.paragraph_blocks(whole_document=True))
+
     def indent_paragraphs(self):
-        original = self.textCursor()
+        if self.isReadOnly():
+            return
+        remove = self.paragraphs_indented()
         cursor = QTextCursor(self.document())
         cursor.beginEditBlock()
-        block = self.document().begin()
-        while block.isValid():
+        for block in self.paragraph_blocks(whole_document=True):
             cursor.setPosition(block.position())
-            font = cursor.charFormat().font().resolve(self.document().defaultFont())
-            fmt = block.blockFormat()
-            fmt.setTextIndent(QFontMetricsF(font).horizontalAdvance('中') * 2)
-            cursor.setBlockFormat(fmt)
-            block = block.next()
+            fmt = QTextBlockFormat()
+            if remove:
+                fmt.setTextIndent(0)
+            elif block.blockFormat().textIndent() == 0:
+                font = cursor.charFormat().font().resolve(self.document().defaultFont())
+                fmt.setTextIndent(QFontMetricsF(font).horizontalAdvance('中') * 2)
+            else:
+                continue
+            cursor.mergeBlockFormat(fmt)
         cursor.endEditBlock()
-        self.setTextCursor(original)
 
     def insert_image_link(self, attachment_id, caption):
         cursor = self.textCursor()

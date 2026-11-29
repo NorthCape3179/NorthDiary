@@ -2,6 +2,10 @@
 import re
 
 
+DIARY_LINE_HEIGHT = 130
+DIARY_LETTER_SPACING = 0.25
+
+
 _FAMILY_NAME = r'''(?:'[^'\\\x00-\x1f;{}<>]+'|"[^"\\\x00-\x1f;{}<>]+"|[\w .+&@!-]+)'''
 FAMILY = re.compile(_FAMILY_NAME + r'(?:\s*,\s*' + _FAMILY_NAME + r')*')
 LENGTH = re.compile(r'(-?(?:\d+(?:\.\d+)?|\.\d+))(pt|px|em|rem|%)?')

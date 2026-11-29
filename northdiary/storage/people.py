@@ -91,6 +91,19 @@ class PeopleRepository:
     def relationship_catalog(self):
         return [r[0] for r in self.db.execute('SELECT name FROM relationship_tags ORDER BY name')]
 
+    def person_ids_for_article(self, article_id):
+        return [row[0] for row in self.db.execute(
+            'SELECT person_id FROM article_people WHERE article_id=?', (article_id,))]
+
+    def reference_choices(self, include_avatars):
+        columns = 'p.id, p.name, p.code'
+        source = 'people p'
+        if include_avatars:
+            columns += ', m.avatar'
+            source += ' LEFT JOIN person_media m ON m.person_id=p.id'
+        return [dict(row) for row in self.db.execute(
+            f'SELECT {columns} FROM {source} ORDER BY p.pinned DESC, p.name COLLATE NOCASE, p.id')]
+
     def with_relationships(self, person):
         media = self.db.execute('SELECT avatar, photos FROM person_media WHERE person_id=?', (person['id'],)).fetchone()
         if media:

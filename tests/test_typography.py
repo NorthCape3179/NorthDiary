@@ -83,6 +83,54 @@ class TypographyTests(unittest.TestCase):
         self.assertLess(char_format(editor, 0, 1).fontWeight(), QFont.Weight.Bold)
         self.assertEqual(char_format(editor, 8, 9).fontWeight(), QFont.Weight.Bold)
 
+    def test_underline_toggle_handles_mixed_selection_and_persists_link_style(self):
+        editor = self.new_entry()
+        editor.setHtml('<p><a href="https://example.com">abc</a>def</p>')
+        editor.selectAll()
+        bar = self.window.format_toolbar
+        self.assertFalse(bar.underline.isChecked())
+        bar.underline.click()
+        self.assertTrue(bar.underline.isChecked())
+        bar.underline.click()
+        self.assertFalse(bar.underline.isChecked())
+        self.assertTrue(editor.textCursor().hasSelection())
+        key = self.window.current_id
+        self.assertTrue(self.window.save())
+        self.window.load_article(key)
+        link = char_format(editor, 1, 2)
+        self.assertEqual(link.anchorHref(), 'https://example.com')
+        self.assertFalse(link.fontUnderline())
+        self.assertFalse(char_format(editor, 4, 5).fontUnderline())
+
+    def test_indent_and_alignment_panel_preserve_selection_and_support_undo(self):
+        editor = self.new_entry()
+        editor.setPlainText('one\ntwo\nthree')
+        cursor = editor.textCursor()
+        cursor.setPosition(0)
+        cursor.setPosition(4, QTextCursor.MoveMode.KeepAnchor)
+        editor.setTextCursor(cursor)
+        win = self.window
+        win.indent_button.click()
+        first = editor.document().firstBlock()
+        indent = first.blockFormat().textIndent()
+        self.assertGreater(indent, 0)
+        self.assertEqual(first.next().blockFormat().textIndent(), 0)
+        bar = win.format_toolbar
+        bar.alignment.click()
+        self.assertTrue(bar.align_panel.isVisible())
+        bar.align_buttons[Qt.AlignmentFlag.AlignHCenter].click()
+        self.assertFalse(bar.align_panel.isVisible())
+        self.assertEqual(first.blockFormat().alignment(), Qt.AlignmentFlag.AlignHCenter)
+        self.assertEqual(first.next().blockFormat().alignment(), Qt.AlignmentFlag.AlignLeft)
+        self.assertEqual(first.blockFormat().textIndent(), indent)
+        win.indent_button.click()
+        self.assertEqual(first.blockFormat().textIndent(), 0)
+        self.assertFalse(win.indent_button.isChecked())
+        self.assertEqual(editor.textCursor().selectionEnd(), 4)
+        editor.undo()
+        self.assertEqual(first.blockFormat().textIndent(), indent)
+        self.assertTrue(win.indent_button.isChecked())
+
     def test_all_selected_paragraphs_align_without_touching_other_paragraph(self):
         editor = self.new_entry()
         editor.setPlainText('one\ntwo\nthree')
@@ -122,6 +170,43 @@ class TypographyTests(unittest.TestCase):
         dialog.reject()
         self.assertEqual(editor.toHtml(), before)
         self.assertEqual(self.window.default_body_font.pointSizeF(), 12)
+
+    def test_old_default_spacing_matches_new_entry_after_reopen(self):
+        editor = self.new_entry()
+        sample = '春天的风吹过湖面'
+        editor.insertPlainText(sample)
+        def text_width():
+            editor.document().documentLayout().documentSize()
+            return editor.document().firstBlock().layout().lineAt(0).naturalTextWidth()
+
+        expected_width = text_width()
+        saved = editor.toHtml()
+        self.assertIn('letter-spacing:0.25px;', saved)
+        old = saved.replace('letter-spacing:0.25px;', 'letter-spacing:0.5px;', 1)
+        editor.load_body(old, self.window.default_body_font)
+        self.assertEqual(editor.toPlainText(), sample)
+        self.assertAlmostEqual(text_width(), expected_width)
+        editor.load_body(editor.toHtml(), self.window.default_body_font)
+        self.assertAlmostEqual(text_width(), expected_width)
+
+    def test_default_spacing_for_new_and_existing_articles_and_toolbar_divider(self):
+        editor = self.new_entry()
+        editor.insertPlainText('第一段\n第二段')
+        self.assertEqual(editor.document().firstBlock().blockFormat().lineHeight(), 130)
+        self.assertEqual(editor.document().lastBlock().blockFormat().lineHeight(), 130)
+        self.assertEqual(editor.document().defaultFont().letterSpacing(), 0.25)
+        editor.load_body('<p>旧正文</p><p style="line-height:170%">自定行距</p>', QFont('Arial', 12))
+        self.assertEqual(editor.document().firstBlock().blockFormat().lineHeight(), 130)
+        self.assertEqual(editor.document().lastBlock().blockFormat().lineHeight(), 170)
+        self.assertFalse(editor.document().isUndoAvailable())
+        win = self.window
+        self.assertEqual(win.format_divider.height(), 1)
+        self.assertEqual(win.center_layout.indexOf(win.format_divider),
+                         win.center_layout.indexOf(win.editor_heading) + 1)
+        win.preview.setChecked(True)
+        win.toggle_preview()
+        self.assertTrue(win.format_divider.isHidden())
+        self.assertEqual(editor.document().defaultFont().letterSpacing(), 0.25)
 
     def test_default_preference_is_persisted_without_reformatting_current_entry(self):
         editor = self.new_entry()
@@ -170,6 +255,7 @@ class TypographyEpubTests(unittest.TestCase):
         EpubExporter(repo, AttachmentService(source)).export(ExportSelection((entry.id,), '排版测试'), path)
         with ZipFile(path) as archive:
             chapter = archive.read('EPUB/chapter-1.xhtml').decode()
+            self.assertIn('line-height: 1.3; letter-spacing: 0.25px', archive.read('EPUB/style.css').decode())
             parsed = html.fromstring(chapter.encode())
             default_div = parsed.xpath('//div')[0]
             self.assertIn('font-size: 17pt', default_div.get('style'))

@@ -1,5 +1,7 @@
 #define ProductName "NorthDiary"
-#define ProductVersion "1.7.0"
+#ifndef ProductVersion
+#error ProductVersion must be supplied by the build command in BUILD.md
+#endif
 [Setup]
 AppId={{59AA019B-A598-4A0D-B146-B656B278C317}
 AppName={#ProductName}
@@ -29,7 +31,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-VersionInfoVersion=1.7.0.0
+VersionInfoVersion={#ProductVersion}.0
 VersionInfoProductName=NorthDiary
 VersionInfoDescription=NorthDiary 安装程序
 VersionInfoCompany=NorthCape

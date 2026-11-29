@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 
 
+UNKNOWN_DATE = '未知-未知-未知'
+
+
 @dataclass(frozen=True)
 class Article:
     id: str
@@ -13,6 +16,16 @@ class Article:
     deleted_at: str | None = None
     pinned: int = 0
     sort_order: int = 0
+
+
+@dataclass(frozen=True)
+class ArticleSummary:
+    id: str
+    title: str
+    diary_date: str
+    pinned: int
+    outside: bool
+    character_count: int
 
 
 @dataclass(frozen=True)

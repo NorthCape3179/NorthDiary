@@ -34,6 +34,21 @@ class PartialDateTests(unittest.TestCase):
         self.window.date.setDate(QDate(2026,8,12))
         self.assertFalse(self.window.paper.month_unknown)
 
+    def test_body_edit_preserves_unset_date_and_multiple_categories(self):
+        from northdiary.models import UNKNOWN_DATE
+        window = self.window
+        article = window.repository.create(categories=['生活', '工作'])
+        window.repository.save(article.id, '旧文章', UNKNOWN_DATE, '', '', ['生活', '工作'], [])
+        window.load_article(article.id)
+        self.assertEqual(window.date.text(), UNKNOWN_DATE)
+        window.editor.setPlainText('只改正文')
+        self.assertTrue(window.save())
+        self.assertEqual(window.repository.get(article.id).diary_date, UNKNOWN_DATE)
+        self.assertCountEqual(window.repository.labels(article.id, 'categories'), ['生活', '工作'])
+        window.categories.setText('旅行')
+        self.assertTrue(window.save())
+        self.assertEqual(window.repository.labels(article.id, 'categories'), ['旅行'])
+
     def test_partial_calendar_controls(self):
         dialog = DateDialog(QDate(2026,7,15), allow_partial=True)
         dialog.unknown_month.click()

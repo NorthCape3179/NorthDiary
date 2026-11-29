@@ -3,14 +3,13 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
-import re
-from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
+from uuid import uuid4, uuid5, NAMESPACE_URL
 from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile, BadZipFile
 
 from lxml import etree
 
-from northdiary.services.epub import clean_body
+from northdiary.services.epub import clean_body, read_epub_image
 from northdiary.services.native_format import (
     FORMAT, FORMAT_VERSION, MANIFEST_PATH, MAX_MANIFEST,
     article_record, fingerprint, image_type, validate_record, MAX_MEMBER, MAX_TOTAL,
@@ -47,22 +46,20 @@ def _require(condition, message='NorthDiary 导入数据无效'):
         raise ValueError(message)
 
 
-def _string(value, limit=10000):
-    _require(isinstance(value, str) and len(value) <= limit and '\x00' not in value)
-    return value
-
-
-def _uuid(value):
-    _string(value, 36)
-    _require(str(UUID(value)) == value, '文章或图片编号无效')
-
-
 def _json_object(pairs):
     result = {}
     for key, value in pairs:
         _require(key not in result, '导入清单含重复字段')
         result[key] = value
     return result
+
+
+def _validate_member_name(name):
+    name = name.rstrip('/')
+    path = PurePosixPath(name)
+    _require(name and not path.is_absolute() and '..' not in path.parts
+             and '\x00' not in name and '\\' not in name and ':' not in name and str(path) == name,
+             'EPUB 含不安全路径')
 
 
 def _reference_path(reference):
@@ -93,11 +90,7 @@ class EpubImporter:
                 names = [i.filename for i in members]
                 _require(len(set(names)) == len(names), 'EPUB 含重复文件名')
                 for info in members:
-                    name = info.filename.rstrip('/')
-                    path = PurePosixPath(name)
-                    _require(name and not path.is_absolute() and '..' not in path.parts
-                             and '\\' not in name and ':' not in name and str(path) == name,
-                             'EPUB 含不安全路径')
+                    _validate_member_name(info.orig_filename)
                     _require(info.file_size <= MAX_MEMBER and not info.flag_bits & 1,
                              'EPUB 文件过大或已加密')
                     _require((info.external_attr >> 16) & 0o170000 != 0o120000,
@@ -139,17 +132,10 @@ class EpubImporter:
         return ImportPreview(tuple(prepared), counts['new'], counts['conflict'], counts['skip'])
 
     def _prepare_article(self, archive, record, image_cache):
-        validate_record(record)
         by_path, by_id, staged = {}, {}, []
         for asset in record['assets']:
-            _require(isinstance(asset, dict))
-            _uuid(asset['id'])
-            original = _string(asset['relative_path'], 200)
-            _require(re.fullmatch(r'attachments/[A-Za-z0-9_-]+\.[A-Za-z0-9]+', original) is not None,
-                     '图片原始路径无效')
-            path = _string(asset['archive_path'], 200)
-            _require(re.fullmatch(r'EPUB/images/image-[1-9][0-9]*\.(png|jpg|gif)', path) is not None,
-                     '书内图片路径无效')
+            original = asset['relative_path']
+            path = asset['archive_path']
             if path not in image_cache:
                 content = archive.read(path)
                 media, suffix = image_type(content)
@@ -157,8 +143,6 @@ class EpubImporter:
             content, media, suffix, digest = image_cache[path]
             _require(asset['media_type'] == media and asset['sha256'] == digest,
                      '图片校验失败，文件可能已损坏')
-            _string(asset['name'], 1000)
-            _string(asset['caption'], 10000)
             _require(original not in by_path and asset['id'] not in by_id, '图片记录重复')
             key = str(uuid4())
             item = dict(id=key, relative_path='attachments/' + key + suffix,
@@ -185,8 +169,11 @@ class EpubImporter:
         body = clean_body(record['body_html'], resolve_image, resolve_link, preserve_photo_links=True)
         _require(used == {item['id'] for item in staged}, '图片清单与正文引用不一致')
         target = str(uuid5(NAMESPACE_URL, 'northdiary-import:' + record['id'] + ':' + fingerprint(record)))
-        return PreparedArticle(record, target, etree.tostring(body, encoding='unicode', method='xml'),
-                               etree.tostring(body, encoding='unicode', method='text'), tuple(staged))
+        from PySide6.QtGui import QTextDocument
+        body_html = etree.tostring(body, encoding='unicode', method='xml')
+        document = QTextDocument()
+        document.setHtml(body_html)
+        return PreparedArticle(record, target, body_html, document.toPlainText(), tuple(staged))
 
     def _current_record(self, article):
         rows = self.attachments.list(article.id)
@@ -210,8 +197,7 @@ class EpubImporter:
             row = by_path[path]
             source = (self.database.root / path).resolve(strict=True)
             _require(source.is_relative_to(self.database.root / 'attachments'))
-            content = source.read_bytes()
-            media, _ = image_type(content)
+            content, media, _ = read_epub_image(source)
             assets.append(dict(id=row['id'], relative_path=path, name=row['name'], caption=row['caption'],
                                media_type=media, sha256=hashlib.sha256(content).hexdigest()))
         return article_record(self.repository, article, assets)

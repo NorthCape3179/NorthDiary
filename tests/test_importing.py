@@ -10,7 +10,7 @@ from test_epub import PNG
 from northdiary.models import ExportSelection
 from northdiary.services.attachments import AttachmentService
 from northdiary.services.epub import EpubExporter
-from northdiary.services.importing import EpubImporter
+from northdiary.services.importing import EpubImporter, _validate_member_name
 from northdiary.services.native_format import MANIFEST_PATH
 from northdiary.storage.database import Database, SCHEMA_VERSION
 from northdiary.storage.repository import ArticleRepository
@@ -69,6 +69,44 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.target.list(), [])
         self.assertEqual(list((self.destination.root / 'attachments').iterdir()), [])
         self.assertEqual(self.target.categories(), [])
+
+    def test_editor_blank_lines_and_unset_date_survive_export_and_import(self):
+        from PySide6.QtGui import QTextDocument
+        from northdiary.models import UNKNOWN_DATE
+        article = self.repo.create()
+        doc = QTextDocument()
+        doc.setPlainText('第一段\n\n第二段\n\n末段')
+        self.repo.save(article.id, '空行', UNKNOWN_DATE, doc.toHtml(), doc.toPlainText(), [], [])
+        self.export([article.id])
+        imported = self.target.get(self.importer.import_file(self.book).article_ids[0])
+        self.assertEqual(imported.diary_date, UNKNOWN_DATE)
+        self.assertEqual(imported.body_text, doc.toPlainText())
+        restored = QTextDocument()
+        restored.setHtml(imported.body_html)
+        self.assertEqual(restored.toPlainText(), doc.toPlainText())
+
+    def test_static_bmp_and_webp_roundtrip_and_keep_local_identity(self):
+        from PySide6.QtGui import QImage
+        article = self.article()
+        picture = QImage(8, 6, QImage.Format.Format_RGB32)
+        picture.fill(0xff773355)
+        for ext in ('bmp', 'webp'):
+            path = self.root / ('图片.' + ext)
+            self.assertTrue(picture.save(str(path)))
+            self.attachments.add(article, path)
+        links = ''.join(f'<p><a href="ndiary-image:{row["id"]}">照片</a></p>'
+                        for row in self.attachments.list(article))
+        self.repo.save(article, '图片', '2026-01-01', links, '照片', [], [])
+        self.export([article])
+        imported = self.importer.import_file(self.book).article_ids[0]
+        rows = self.local_attachments.list(imported)
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row['mime_type'], 'image/png')
+            picture = QImage(str(self.destination.root / row['relative_path']))
+            self.assertEqual((picture.width(), picture.height()), (8, 6))
+        preview = EpubImporter(self.repo, self.attachments).prepare(self.book)
+        self.assertEqual(preview.skipped_count, 1)
 
     def test_full_roundtrip_independent_images_labels_partial_dates_and_reopen(self):
         first = self.article(picture=True)
@@ -198,7 +236,9 @@ class ImportTests(unittest.TestCase):
 
     def test_zip_traversal_duplicate_entries_and_limits(self):
         key = self.article()
-        for name in ('../escape', '/absolute', 'EPUB/../escape', 'EPUB\\escape'):
+        with self.assertRaisesRegex(ValueError, '不安全路径'):
+            _validate_member_name('EPUB\\escape')  # ZipFile normalizes this on Windows when writing.
+        for name in ('../escape', '/absolute', 'EPUB/../escape'):
             self.export([key])
             self.mutate(extra={name: b'bad'})
             with self.assertRaisesRegex(ValueError, '不安全路径'):

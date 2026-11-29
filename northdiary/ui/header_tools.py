@@ -1,11 +1,15 @@
 """A right-anchored, animated clip for the header controls."""
-from PySide6.QtCore import Qt, QSize, QEvent, Signal, QPropertyAnimation, QParallelAnimationGroup, QEasingCurve
+from PySide6.QtCore import Qt, QSize, QEvent, Signal, QPropertyAnimation, QParallelAnimationGroup, QEasingCurve, QRectF
+from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QToolButton, QSizePolicy, QGraphicsOpacityEffect, QComboBox
+
+from northdiary.ui.theme import color
 
 
 class ToolsClip(QWidget):
     def __init__(self, content, parent):
         super().__init__(parent)
+        self.setObjectName('headerToolsClip')
         self.content = content
         content.setParent(self)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -23,9 +27,11 @@ class HeaderTools(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName('headerTools')
         self.collapsed = False
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.tools = QWidget()
+        self.tools.setObjectName('headerToolButtons')
         self.tools_layout = QHBoxLayout(self.tools)
         self.tools_layout.setContentsMargins(0, 0, 0, 0)
         self.tools_layout.setSpacing(6)
@@ -36,7 +42,7 @@ class HeaderTools(QWidget):
         self.arrow.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.arrow.clicked.connect(lambda: self.set_collapsed(not self.collapsed))
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
+        row.setContentsMargins(3, 2, 4, 2)
         row.setSpacing(0)
         row.addWidget(self.arrow)
         row.addWidget(self.clip)
@@ -54,6 +60,20 @@ class HeaderTools(QWidget):
         self.tools.installEventFilter(self)
         self.sync_size()
         self.update_arrow()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fill = color('#526959', self)
+        fill.setAlpha(21)
+        outline = color('#526959', self)
+        outline.setAlpha(27)
+        painter.setBrush(fill)
+        painter.setPen(QPen(outline, 1))
+        bounds = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        radius = min(bounds.width(), bounds.height()) / 2
+        painter.drawRoundedRect(bounds, radius, radius)
 
     def add_widget(self, widget):
         self.tools_layout.addWidget(widget)

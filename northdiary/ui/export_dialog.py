@@ -49,6 +49,17 @@ class ExportDialog(QDialog):
         self.chapters = QListWidget()
         owner = getattr(parent, 'main_window', parent)
         outside = bool(owner and getattr(owner, 'outside', False))
+        self.profile_media = {}
+        if owner is not None and hasattr(owner, 'database'):
+            for row in owner.database.connection.execute("""
+                    SELECT ap.article_id, ap.person_id, length(m.avatar) > 0 AS avatar,
+                           coalesce(json_array_length(m.photos), 0) AS photos
+                    FROM article_people ap LEFT JOIN person_media m ON m.person_id = ap.person_id"""):
+                self.profile_media.setdefault(row['article_id'], []).append(
+                    (row['person_id'], bool(row['avatar']), row['photos']))
+        self.profile_notice = QLabel()
+        self.profile_notice.setWordWrap(True)
+        layout.addWidget(self.profile_notice)
         for article in articles:
             item = QListWidgetItem(article.title if outside else f'{article.diary_date}  {article.title}')
             item.setData(Qt.ItemDataRole.UserRole, article.id)
@@ -115,6 +126,14 @@ class ExportDialog(QDialog):
         self.count_label.setText(
             f'已选 {selected} / {len(items)} 篇 · 当前显示 {len(visible)} 篇'
             + (f'（已选 {visible_selected} 篇）' if self.search.text().strip() else ''))
+        profiles = {person: (avatar, photos) for item in items if item.checkState() == Qt.CheckState.Checked
+                    for person, avatar, photos in self.profile_media.get(item.data(Qt.ItemDataRole.UserRole), ())}
+        self.profile_notice.setVisible(bool(profiles))
+        if profiles:
+            avatars = sum(avatar for avatar, _ in profiles.values())
+            photos = sum(count for _, count in profiles.values())
+            self.profile_notice.setText(f'文章包将包含 {len(profiles)} 位关联人物的档案、'
+                                        f'{avatars} 个头像和 {photos} 张人物相册照片。')
         self.select_all.setEnabled(visible_selected < len(visible))
         self.select_none.setEnabled(visible_selected > 0)
         self.invert.setEnabled(bool(visible))

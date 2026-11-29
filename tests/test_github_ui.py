@@ -25,6 +25,9 @@ class MemoryStore:
     def load(self):
         return None
 
+    def save(self, token, login):
+        self.saved = (token, login)
+
     def delete(self):
         self.deleted = True
 

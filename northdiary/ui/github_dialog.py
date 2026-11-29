@@ -391,7 +391,7 @@ class GitHubDialog(QDialog):
         self.run_job('正在上传文章包…', lambda: client.upload(repository, content), self.uploaded)
 
     def uploaded(self, name):
-        QMessageBox.information(self, '上传完成', '所选文章与正文图片已上传到私有数据仓库。')
+        QMessageBox.information(self, '上传完成', '已将所选文章包上传到私有数据仓库。')
         self.refresh()
 
     def download(self):

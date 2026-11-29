@@ -79,6 +79,7 @@ class RadioDial(QDial):
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setStyleSheet('background: transparent; border: none;')
         self.previous_value = self.value()
+        self.instrument = False
         self.remainder = 0
         self.last_angle = None
         self.idle = QTimer(self)
@@ -158,7 +159,11 @@ class RadioDial(QDial):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         center = QPointF(26, 26)
-        p.setPen(QPen(QColor('#63808b'), .8))
+        ticks, outer, middle, inner, rim, ring, marker = (
+            ('#635b4b', '#f4eddb', '#cec5af', '#a2977e', '#807463', '#e2dac8', '#a84e28')
+            if self.instrument else ('#63808b', '#536d7b', '#2c424f', '#192c38', '#6b8792', '#243946', '#b9e7e3')
+        )
+        p.setPen(QPen(QColor(ticks), .8))
         for angle in range(0, 360, 30):
             theta = math.radians(angle)
             p.drawLine(center + QPointF(math.sin(theta)*23, -math.cos(theta)*23),
@@ -167,47 +172,62 @@ class RadioDial(QDial):
         p.setBrush(QColor(0, 0, 0, 65))
         p.drawEllipse(QRectF(7, 9, 39, 39))
         metal = QRadialGradient(QPointF(18, 13), 39)
-        metal.setColorAt(0, QColor('#536d7b'))
-        metal.setColorAt(.65, QColor('#2c424f'))
-        metal.setColorAt(1, QColor('#192c38'))
+        metal.setColorAt(0, QColor(outer))
+        metal.setColorAt(.65, QColor(middle))
+        metal.setColorAt(1, QColor(inner))
         p.setBrush(metal)
-        p.setPen(QPen(QColor('#6b8792'), .9))
+        p.setPen(QPen(QColor(rim), .9))
         p.drawEllipse(QRectF(6, 6, 40, 40))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor('#243946'), 2))
+        p.setPen(QPen(QColor(ring), 2))
         p.drawEllipse(QRectF(10, 10, 32, 32))
         p.translate(center)
         p.rotate(self.value())
-        p.setPen(QPen(QColor('#b9e7e3'), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.setPen(QPen(QColor(marker), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(0, -15), QPointF(0, -8))
         p.resetTransform()
         if self.hasFocus():
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor('#a9dddd'), 1, Qt.PenStyle.DotLine))
+            p.setPen(QPen(QColor(marker if self.instrument else '#a9dddd'), 1, Qt.PenStyle.DotLine))
             p.drawEllipse(QRectF(1, 1, 50, 50))
 
 
-def paint_tuner(widget, painter):
-    """The existing continuous time axis, housed in a native radio console."""
+def paint_tuner(widget, painter, *, instrument=False):
+    """Paint the continuous time axis in the selected console finish."""
     width, height = widget.width(), widget.height()
     frame = QRectF(.5, .5, width - 1, height - 1)
+    top, base, edge, glass, bezel, date_ink, tick_ink, label_ink, pointer_ink = (
+        ('#ebe7d9', '#c5c2b2', '#969583', '#242e24', '#626a57', '#cde8a8', '#829b71', '#b6cda3', '#f2aa64')
+        if instrument else ('#263b4b', '#192c39', '#405967', '#0b1922', '#344d59', '#b0dddd', '#587783', '#91aeba', '#a9dddd')
+    )
     metal = QLinearGradient(0, 0, 0, height)
-    metal.setColorAt(0, QColor('#263b4b'))
-    metal.setColorAt(1, QColor('#192c39'))
+    metal.setColorAt(0, QColor(top))
+    metal.setColorAt(1, QColor(base))
     painter.setBrush(metal)
-    painter.setPen(QPen(QColor('#405967'), 1))
+    painter.setPen(QPen(QColor(edge), 1))
     painter.drawRoundedRect(frame, 9, 9)
     screen = QRectF(7, 6, max(30, width - 70), height - 12)
-    painter.setBrush(QColor('#0b1922'))
-    painter.setPen(QPen(QColor('#344d59'), 1))
+    painter.setBrush(QColor(glass))
+    painter.setPen(QPen(QColor(bezel), 2 if instrument else 1))
     painter.drawRoundedRect(screen, 3, 3)
     painter.save()
     painter.setClipRect(screen.adjusted(2, 1, -2, -1))
+    if instrument:
+        painter.setPen(QPen(QColor('#40513b'), .6))
+        for x in range(round(screen.left()) + 8, round(screen.right()), 13):
+            painter.drawLine(x, round(screen.top()), x, round(screen.bottom()))
+        for y in range(round(screen.top()) + 9, round(screen.bottom()), 10):
+            painter.drawLine(round(screen.left()), y, round(screen.right()), y)
+        if screen.width() >= 220:
+            trace = QRectF(screen.left() + 7, screen.top() + 4, min(46, screen.width() / 5), 12)
+            draw_waveform(painter, trace, tint='#92ad77')
     mid = screen.center().x()
     font = QFont(widget.font())
     font.setPixelSize(11)
+    if instrument:
+        font.setFamily('Consolas')
     painter.setFont(font)
-    painter.setPen(QColor('#b0dddd'))
+    painter.setPen(QColor(date_ink))
     painter.drawText(screen.adjusted(6, 0, -6, -23), Qt.AlignmentFlag.AlignCenter,
                      widget.selected.toString('yyyy / MM / dd'))
     half = screen.width() / 2 / widget.spacing
@@ -215,15 +235,15 @@ def paint_tuner(widget, painter):
     for day in range(math.floor(widget.view_center-half), math.ceil(widget.view_center+half)+1):
         x = mid + (day-widget.view_center)*widget.spacing
         date = widget.origin.addDays(day)
-        painter.setPen(QPen(QColor('#587783'), .8))
+        painter.setPen(QPen(QColor(tick_ink), .8))
         for minor in range(4):
             mx = x + minor * widget.spacing / 4
             painter.drawLine(QPointF(mx, y-5), QPointF(mx, y-(0 if minor == 0 else 2)))
-        painter.setPen(QColor('#91aeba'))
+        painter.setPen(QColor(label_ink))
         painter.drawText(QRectF(x-18, y+1, 36, 13), Qt.AlignmentFlag.AlignCenter,
                          date.toString('M/d') if date.day() == 1 else str(date.day()))
     pointer = mid + (widget.position_days-widget.view_center)*widget.spacing
-    painter.setPen(QPen(QColor('#a9dddd'), 1.2))
+    painter.setPen(QPen(QColor(pointer_ink), 1.2))
     painter.drawLine(QPointF(pointer, y-9), QPointF(pointer, screen.bottom()-2))
     painter.restore()
 

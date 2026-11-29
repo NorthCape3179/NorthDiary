@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QUrl, QDate, QPoint, Qt
+from PySide6.QtCore import QEvent, QUrl, QDate, QPoint, Qt
 from PySide6.QtGui import QCloseEvent, QImage, QTextDocument, QTextImageFormat
 from PySide6.QtTest import QTest, QSignalSpy
 from PySide6.QtWidgets import QApplication
@@ -28,8 +28,11 @@ class WindowTests(unittest.TestCase):
         APP.processEvents()
 
     def tearDown(self):
+        self.doCleanups()  # Close child dialogs before Qt destroys their parent window.
         self.window.dirty = False
         self.window.close()
+        self.window.deleteLater()
+        APP.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.database.close()
         self.temp.cleanup()
 
@@ -51,6 +54,55 @@ class WindowTests(unittest.TestCase):
         self.assertIn('追加', self.window.repository.get(first).body_text)
         self.window.load_article(first)
         self.assertIn('这是一段日记', self.window.editor.toPlainText())
+
+    def test_body_save_keeps_list_scroll_and_skips_photo_reads(self):
+        for _ in range(100):
+            self.window.repository.create()
+        self.window.clear_day()
+        self.window.article_list.setCurrentRow(0)
+        APP.processEvents()
+        scroll = self.window.article_list.verticalScrollBar()
+        self.assertGreater(scroll.maximum(), 0)
+        scroll.setValue(scroll.maximum() // 2)
+        position = scroll.value()
+        self.window.editor.insertPlainText('正文')
+        with patch.object(self.window, 'refresh_list', wraps=self.window.refresh_list) as refresh, \
+                patch.object(self.window.attachments, 'list', wraps=self.window.attachments.list) as photos:
+            self.assertTrue(self.window.save())
+            APP.processEvents()
+            refresh.assert_not_called()
+            photos.assert_not_called()
+        self.assertEqual(scroll.value(), position)
+        self.assertIn('2 字符', self.window.article_list.currentItem().text())
+
+    def test_pending_work_is_saved_before_migration_or_cancelled_without_copy(self):
+        from contextlib import closing
+        from PySide6.QtWidgets import QMessageBox
+        from northdiary.storage.ai_works import AIWorkRepository
+        from northdiary.ui.storage_actions import change_location
+        window = self.window
+        window.set_studio(True)
+        library = window.ai_studio.library
+        key, _ = library.repo.save(dict(title='旧题', category='故事', body_html='<p>正文</p>', body_text='正文'))
+        window.ai_studio.navigate('library')
+        library.show_work(key)
+        library.begin_edit()
+        library.title.setText('新题')
+        target = self.root / '迁移'
+        target.mkdir()
+        button = QMessageBox.StandardButton
+        with patch('northdiary.ui.storage_actions.QFileDialog.getExistingDirectory', return_value=str(target)), \
+                patch('northdiary.ui.storage_actions.QStandardPaths.writableLocation', return_value=str(self.database.root)), \
+                patch.object(QMessageBox, 'question', side_effect=[button.Yes, button.Cancel, button.Yes, button.Save]), \
+                patch.object(QMessageBox, 'warning') as warning:
+            change_location(window, True)
+            self.assertEqual(list(target.iterdir()), [])
+            self.assertTrue(library.dirty)
+            change_location(window, True)
+            warning.assert_not_called()
+        with closing(Database(target)) as reopened:
+            work = AIWorkRepository(reopened).get(key)
+            self.assertEqual((work['title'], work['number']), ('新题', 2))
 
     def test_failure_prevents_switch_and_close(self):
         self.window.new_article(); self.window.confirm_article(self.window.current_id)
@@ -408,9 +460,7 @@ class WindowTests(unittest.TestCase):
         self.window.new_article(); self.window.confirm_article(self.window.current_id)
         self.window.date.setDate(QDate(2026, 7, 15))
         for key in ('light','dark','cream','wine','burgundy','citrus','blue','gray'):
-            self.window.set_theme(key in ('dark', 'wine'))
-            combo = self.window.theme_combo
-            combo.setCurrentIndex(combo.findData(key))
+            self.window.theme_actions[key].trigger()
             self.assertEqual(self.window.property('colorTheme'), key)
             self.assertIn('黑夜' if key in ('dark','wine') else '白天', self.window.paper.name)
 
@@ -535,13 +585,11 @@ class WindowTests(unittest.TestCase):
         self.window.sort_combo.setCurrentIndex(self.window.sort_combo.findData('created_asc'))
         self.assertEqual(self.window.article_list.ids(), [first, second])
         self.window.set_theme(False)
-        self.assertEqual(self.window.theme_combo.count(), 6)
-        self.window.theme_combo.setCurrentIndex(self.window.theme_combo.findData('cream'))
+        self.window.theme_actions['cream'].trigger()
         self.assertEqual(self.window.palette().color(QPalette.ColorRole.Window).name(), '#f4ecdc')
         self.assertEqual(self.window.paper.name, '夏天白天.png')
         self.window.set_theme(True)
-        self.assertEqual(self.window.theme_combo.count(), 2)
-        self.window.theme_combo.setCurrentIndex(self.window.theme_combo.findData('wine'))
+        self.window.theme_actions['wine'].trigger()
         self.assertEqual(self.window.palette().color(QPalette.ColorRole.Window).name(), '#191a1c')
         self.assertEqual(self.window.paper.name, '夏天黑夜.png')
         other = MainWindow(self.database)

@@ -16,15 +16,26 @@ class PolishTests(unittest.TestCase):
 
     def test_save_status_failure_retains_content_and_retry_recovers(self):
         editor = self.entry()
+        window = self.window
+        previous = window.repository.get(window.current_id).updated_at[:19].replace('T', ' ')
         editor.setPlainText('保留我的内容')
-        self.assertEqual(self.window.save_state.text(), '待保存')
+        self.assertEqual(self.window.save_state.text(), '待保存  ·  上次保存  ' + previous)
         with patch.object(self.window.repository, 'save', side_effect=OSError('test')):
             self.assertFalse(self.window.save())
-        self.assertEqual(self.window.save_state.text(), '保存失败')
+        self.assertEqual(self.window.save_state.text(), '保存失败  ·  上次保存  ' + previous)
         self.assertTrue(self.window.dirty)
         self.assertEqual(editor.toPlainText(), '保留我的内容')
-        self.assertTrue(self.window.save())
-        self.assertEqual(self.window.save_state.text(), '已保存')
+        with patch('northdiary.storage.repository.now', return_value='2026-11-26T16:38:12+08:00'):
+            self.assertTrue(window.save())
+        self.assertEqual(window.save_state.text(), '上次保存  2026-11-26 16:38:12')
+        self.assertIs(window.save_state.parentWidget(), window.statusBar())
+        window.statusBar().showMessage('操作完成', 5000)
+        self.assertTrue(window.save_state.isVisible())
+        other = window.repository.create()
+        window.load_article(other.id)
+        self.assertEqual(window.save_state.text(), '上次保存  ' + other.updated_at[:19].replace('T', ' '))
+        window.load_article(None)
+        self.assertEqual(window.save_state.text(), '')
 
     def test_theme_menu_preserves_document_and_only_tints_image_references(self):
         editor = self.entry()
@@ -42,6 +53,14 @@ class PolishTests(unittest.TestCase):
     def test_tools_share_row_hide_in_reading_and_photo_heading_stays_compact(self):
         self.entry()
         bar = self.window.format_toolbar
+        tools = self.window.header_tools.tools_layout
+        for switch in (self.window.background_button, self.window.lyrics_button):
+            self.assertGreaterEqual(tools.indexOf(switch), 0)
+        pin = self.window.pin_button
+        test_ui.APP.processEvents()
+        self.assertGreater(pin.width(), self.window.image_button.width())
+        self.assertGreater(pin.x(), bar.geometry().right())
+        self.assertLess(pin.geometry().center().y(), bar.geometry().center().y())
         self.assertIs(self.window.image_button.parentWidget(), bar)
         self.assertIs(self.window.indent_button.parentWidget(), bar)
         self.assertLessEqual(self.window.photo_title.height(), 24)
@@ -54,6 +73,7 @@ class PolishTests(unittest.TestCase):
         self.window.preview.setChecked(True)
         self.window.toggle_preview()
         self.assertTrue(bar.isHidden())
+        self.assertTrue(pin.isVisible())
         self.window.preview.setChecked(False)
         self.window.toggle_preview()
         self.assertFalse(bar.isHidden())

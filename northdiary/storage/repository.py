@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from northdiary.models import Article
+from northdiary.models import Article, ArticleSummary
 from northdiary.storage.database import Database
 
 
@@ -51,7 +51,7 @@ class ArticleRepository:
             raise KeyError('文章不存在')
         return Article(**dict(row))
 
-    def list(self, query='', category=None, trash=False, tag=None, sort='created_desc', pinned_first=True, all_spaces=False, drafts_only=False, include_drafts=False):
+    def list(self, query='', category=None, trash=False, tag=None, sort='created_desc', pinned_first=True, all_spaces=False, drafts_only=False, include_drafts=False, summaries=False):
         outside = 'EXISTS (SELECT 1 FROM outside_articles o WHERE o.article_id=a.id)'
         date_value = f"CASE WHEN {outside} THEN a.created_at ELSE replace(a.diary_date,'未知','00') END"
         orders = {
@@ -63,7 +63,9 @@ class ArticleRepository:
         }
         if sort not in orders:
             raise ValueError('未知排序方式')
-        sql = 'SELECT a.* FROM articles a WHERE a.deleted_at IS ' + ('NOT NULL' if trash else 'NULL')
+        fields = (f'a.id, a.title, a.diary_date, a.pinned, {outside} AS outside, length(a.body_text) AS character_count'
+                  if summaries else 'a.*')
+        sql = f'SELECT {fields} FROM articles a WHERE a.deleted_at IS ' + ('NOT NULL' if trash else 'NULL')
         if not all_spaces:
             sql += (' AND EXISTS' if self.outside else ' AND NOT EXISTS') + ' (SELECT 1 FROM outside_articles o WHERE o.article_id=a.id)'
         if drafts_only:
@@ -82,7 +84,8 @@ class ArticleRepository:
             sql += ' AND EXISTS (SELECT 1 FROM article_tags at JOIN tags t ON t.id=at.tag_id WHERE at.article_id=a.id AND t.name=?)'
             args.append(tag)
         sql += ' ORDER BY ' + ('a.pinned DESC,' if pinned_first else '') + orders[sort] + ',a.created_at DESC,a.id ASC'
-        return [Article(**dict(row)) for row in self.db.execute(sql, args)]
+        record = ArticleSummary if summaries else Article
+        return [record(**dict(row)) for row in self.db.execute(sql, args)]
 
     def save(self, article_id, title, diary_date, body_html, body_text, categories, tags, temporary_tags=None, people=None):
         # Content and organization commit together, never partially.
@@ -96,6 +99,8 @@ class ArticleRepository:
                 ('categories', 'article_categories', 'category_id', categories),
                 ('tags', 'article_tags', 'tag_id', tags),
             ):
+                if names is None:
+                    continue
                 self.db.execute(f'DELETE FROM {relation} WHERE article_id=?', (article_id,))
                 for name in dict.fromkeys(n.strip() for n in names if n.strip()):
                     self.db.execute(f'INSERT OR IGNORE INTO {table}(id,name) VALUES (?,?)', (str(uuid4()), name))

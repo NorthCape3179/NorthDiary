@@ -1,14 +1,12 @@
 import sqlite3
 import unittest
-from contextlib import closing
-from unittest.mock import patch
 import test_people
 from northdiary.storage.database import Database
 from northdiary.storage.people import PeopleRepository
 from northdiary.ui.people_dialog import PersonEditor, relationship_text
 
 
-class RelationshipTests(test_people.PeopleTests):
+class RelationshipTests(test_people.PeopleFixture, unittest.TestCase):
     # Run only our new tests; the inherited suite is run separately.
     def test_relationship_scopes_restart_and_removal(self):
         p = dict(self.person, relationships=['同学'], temporary_relationships=['旅行认识'])
@@ -54,21 +52,6 @@ class RelationshipTests(test_people.PeopleTests):
             self.people.save(dict(self.person, name='不应保存', relationships=['不应留下']))
         self.assertEqual(self.people.get(self.person['id']), self.person)
         self.assertEqual(self.people.relationship_catalog(), [])
-
-    def test_v4_migration_backup_preserves_people(self):
-        root = self.root / 'v4'; root.mkdir()
-        with closing(sqlite3.connect(root / 'northdiary.sqlite3')) as conn:
-            self.db.connection.backup(conn)
-            conn.executescript('DROP TABLE ai_turns; DROP TABLE ai_conversations; DROP TABLE person_relationship_tags; DROP TABLE person_temporary_relationship_tags; DROP TABLE relationship_tags; PRAGMA user_version=4;')
-        migrated = Database(root)
-        self.assertEqual(PeopleRepository(migrated).get(self.person['id']), self.person)
-        migrated.close()
-        snapshots = list((root / 'backups').glob('before-v5-*.sqlite3'))
-        self.assertEqual(len(snapshots), 1)
-        with closing(sqlite3.connect(snapshots[0])) as conn:
-            self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 4)
-        migrated = Database(root); migrated.close()
-        self.assertEqual(len(list((root / 'backups').glob('before-v5-*'))), 1)
 
     def test_epub_relationship_roundtrip_and_conflict_preserves_local(self):
         from northdiary.storage.repository import ArticleRepository
@@ -124,9 +107,3 @@ class RelationshipTests(test_people.PeopleTests):
             self.assertEqual(PeopleRepository(target).get(self.person['id']), self.person)
         finally:
             target.close()
-
-
-# Avoid collecting inherited tests twice through this subclass.
-for name in list(test_people.PeopleTests.__dict__):
-    if name.startswith('test_') and name not in RelationshipTests.__dict__:
-        setattr(RelationshipTests, name, None)

@@ -19,6 +19,10 @@ class BackupService:
             snapshot = Path(temp) / 'northdiary.sqlite3'
             with closing(sqlite3.connect(snapshot)) as target:
                 self.database.connection.backup(target)
+                references = target.execute('''
+                    SELECT a.title, f.name, f.relative_path
+                    FROM attachments f JOIN articles a ON a.id = f.article_id
+                    ORDER BY a.title, f.name''').fetchall()
             archive = Path(temp) / 'backup.ndiary'
             with ZipFile(archive, 'w', ZIP_DEFLATED) as bundle:
                 bundle.writestr('manifest.json', json.dumps({'format': 'NorthDiary', 'version': 1}, ensure_ascii=False))
@@ -26,6 +30,10 @@ class BackupService:
                 for source in (self.database.root / 'attachments').iterdir():
                     if source.is_file():
                         bundle.write(source, 'attachments/' + source.name)
+                archived = set(bundle.namelist())
+                missing = [f'《{title}》：{name}' for title, name, path in references if path not in archived]
+                if missing:
+                    raise ValueError('备份未完成，缺少以下附件：\n' + '\n'.join(missing))
             # Exclusive creation prevents accidental replacement of another backup.
             import shutil
             try:

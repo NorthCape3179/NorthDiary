@@ -12,7 +12,7 @@ from northdiary.ui.memory_dialog import MemoryDialog, plain_memory_text
 from northdiary.ui.timeline_overview import TimelineOverview, TimelineCanvas, group_articles
 
 
-class MemoryUITests(unittest.TestCase):
+class MemoryWindowFixture:
     setUp = test_ui.WindowTests.setUp
     tearDown = test_ui.WindowTests.tearDown
 
@@ -51,6 +51,8 @@ class MemoryUITests(unittest.TestCase):
         QApplication.sendEvent(canvas.viewport(), event)
         test_ui.APP.processEvents()
 
+
+class MemoryUITests(MemoryWindowFixture, unittest.TestCase):
     def test_group_order_partial_dates_and_trash_without_fabricated_dates(self):
         for value in ('2026-未知-未知', '2025-12-31', '2026-07-未知', '2026-07-15', '2026-01-01'):
             self.article(date=value)
@@ -224,21 +226,26 @@ class MemoryUITests(unittest.TestCase):
     def test_plain_memory_text_keeps_adjacent_text_and_removes_legacy_images_and_scripts(self):
         self.assertEqual(plain_memory_text('<p>A<img src="attachments/x.png">B</p><script>bad()</script><p>C</p>'), 'AB\nC')
 
-    def test_header_animation_collapse_expand_retains_five_controls_and_right_anchor(self):
+    def wait_for_header_animation(self, tools):
+        if tools.animation.state() == tools.animation.State.Running:
+            self.assertTrue(QSignalSpy(tools.animation.finished).wait(3000))
+
+    def test_header_animation_collapse_expand_retains_controls_and_right_anchor(self):
         tools = self.window.header_tools
         right = tools.geometry().right()
-        self.assertEqual(tools.tools_layout.count(), 5)
+        controls = [tools.tools_layout.itemAt(i).widget() for i in range(tools.tools_layout.count())]
         QTest.mouseClick(tools.arrow, Qt.MouseButton.LeftButton)
-        QTest.qWait(230)
+        self.wait_for_header_animation(tools)
         self.assertTrue(tools.collapsed)
         self.assertTrue(tools.clip.isHidden())
         self.assertEqual(tools.arrow.arrowType(), Qt.ArrowType.LeftArrow)
         self.assertEqual(tools.geometry().right(), right)
         QTest.mouseClick(tools.arrow, Qt.MouseButton.LeftButton)
-        QTest.qWait(230)
+        self.wait_for_header_animation(tools)
         self.assertFalse(tools.collapsed)
         self.assertFalse(tools.clip.isHidden())
-        self.assertTrue(self.window.theme_combo.isEnabled())
+        self.assertEqual([tools.tools_layout.itemAt(i).widget() for i in range(tools.tools_layout.count())], controls)
+        self.assertTrue(self.window.theme_button.isEnabled())
         self.assertEqual(tools.arrow.arrowType(), Qt.ArrowType.RightArrow)
         self.assertEqual(tools.geometry().right(), right)
 
@@ -249,14 +256,14 @@ class MemoryUITests(unittest.TestCase):
         tools.set_collapsed(False)
         QTest.qWait(30)
         tools.set_collapsed(True)
-        QTest.qWait(230)
+        self.wait_for_header_animation(tools)
         self.window.set_theme(True, 'wine')
         tools.set_collapsed(False)
-        QTest.qWait(230)
+        self.wait_for_header_animation(tools)
         self.assertFalse(tools.collapsed)
         self.assertGreater(tools.clip.width(), 0)
-        self.assertTrue(self.window.theme_combo.isEnabled())
-        self.assertEqual(self.window.theme_combo.currentData(), 'wine')
+        self.assertTrue(self.window.theme_button.isEnabled())
+        self.assertTrue(self.window.theme_actions['wine'].isChecked())
 
     def test_header_state_reopens_and_ctrl_s_works_when_save_button_hidden(self):
         self.window.header_tools.set_collapsed(True, animate=False)
@@ -281,9 +288,8 @@ class MemoryUITests(unittest.TestCase):
         self.assertEqual(layout.indexOf(buttons['时间线总览']) + 1, layout.indexOf(buttons['文章总览']))
         self.assertNotIn('随机回忆', buttons)
         tools = self.window.header_tools.tools_layout
-        names = [tools.itemAt(i).widget().text() if isinstance(tools.itemAt(i).widget(), QPushButton) else '' for i in range(tools.count())]
-        self.assertEqual(names.index('随机回忆'), names.index('数据文件夹') + 1)
-        self.assertEqual(tools.itemAt(names.index('随机回忆')).widget(), self.window.random_memory_button)
+        self.assertGreaterEqual(tools.indexOf(self.window.settings_button), 0)
+        self.assertEqual(tools.indexOf(self.window.random_memory_button), tools.indexOf(self.window.settings_button) + 1)
         self.window.new_article(); self.window.confirm_article(self.window.current_id)
         self.window.editor.setPlainText('未保存的正文')
         with patch.object(self.window.repository, 'save', side_effect=OSError('不可写')), \

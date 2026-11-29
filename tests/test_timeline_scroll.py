@@ -5,7 +5,7 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 
-class TimelineScrollTests(test_memory_ui.MemoryUITests):
+class TimelineScrollTests(test_memory_ui.MemoryWindowFixture, unittest.TestCase):
     def prepare(self, count=10):
         for i in range(count): self.article(f'事件 {i}', '2025-01-01')
         self.article('次日', '2025-01-02')
@@ -51,8 +51,3 @@ class TimelineScrollTests(test_memory_ui.MemoryUITests):
                               Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier,Qt.ScrollPhase.NoScrollPhase,False)
             QApplication.sendEvent(target,event);QApplication.processEvents()
             self.assertGreater(canvas.verticalScrollBar().value(),before)
-
-
-for name in test_memory_ui.MemoryUITests.__dict__:
-    if name.startswith('test_') and name not in TimelineScrollTests.__dict__:
-        setattr(TimelineScrollTests,name,None)

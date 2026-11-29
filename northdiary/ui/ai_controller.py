@@ -543,10 +543,11 @@ class StudioController(QObject):
         if not blocked:
             self.view.update_source_actions()
 
+    def save_pending_edits(self):
+        return self.view.library.can_leave() and self.retry_save()
+
     def shutdown(self):
-        if not self.view.library.can_leave():
-            return False
-        if not self.retry_save():
+        if not self.save_pending_edits():
             return False
         if self.active_turn:
             try:

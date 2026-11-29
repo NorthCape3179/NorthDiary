@@ -5,6 +5,8 @@ from datetime import date, datetime
 import re
 from uuid import UUID
 
+from northdiary.models import UNKNOWN_DATE
+
 FORMAT = 'NorthDiary-EPUB'
 FORMAT_VERSION = 4
 MANIFEST_PATH = 'EPUB/northdiary/manifest.json'
@@ -28,11 +30,12 @@ def validate_record(record):
     value = string(record['id'], 36)
     require(str(UUID(value)) == value)
     require(bool(string(record['title']).strip()))
-    match = re.fullmatch(r'(\d{4})-(\d{2}|未知)-(\d{2}|未知)', string(record['diary_date'], 32))
-    require(match is not None)
-    year, month, day = match.groups()
-    require(1753 <= int(year) <= 9999 and (month != '未知' or day == '未知'))
-    date(int(year), 1 if month == '未知' else int(month), 1 if day == '未知' else int(day))
+    if record['diary_date'] != UNKNOWN_DATE:
+        match = re.fullmatch(r'(\d{4})-(\d{2}|未知)-(\d{2}|未知)', string(record['diary_date'], 32))
+        require(match is not None)
+        year, month, day = match.groups()
+        require(1753 <= int(year) <= 9999 and (month != '未知' or day == '未知'))
+        date(int(year), 1 if month == '未知' else int(month), 1 if day == '未知' else int(day))
     string(record['body_html'], 2 * 1024 * 1024)
     for key in ('created_at', 'updated_at'):
         datetime.fromisoformat(string(record[key], 64))

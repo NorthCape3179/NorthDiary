@@ -30,8 +30,17 @@ class CaptionButton(QToolButton):
             self.host.close()  # Preserve QDialog rejection and MainWindow's save guard.
         elif self.action == 'minimize':
             self.host.showMinimized()
+        elif sys.platform == 'win32' and isinstance(self.host, QDialog):
+            # Deliver the native transition after Qt finishes mouse release.
+            import ctypes
+            user = ctypes.windll.user32
+            handle = ctypes.c_void_p(int(self.host.winId()))
+            command = 0xF120 if user.IsZoomed(handle) else 0xF030  # SC_RESTORE, SC_MAXIMIZE
+            user.PostMessageW(handle, 0x0112, command, 0)  # WM_SYSCOMMAND
+        elif self.host.isMaximized():
+            self.host.showNormal()
         else:
-            self.host.showNormal() if self.host.isMaximized() else self.host.showMaximized()
+            self.host.showMaximized()
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -125,9 +134,9 @@ class TitleBar(QWidget):
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
-        menu.addAction('还原', self.host.showNormal).setEnabled(self.host.isMaximized())
+        menu.addAction('还原', self.maximize.activate).setEnabled(self.host.isMaximized())
         menu.addAction('最小化', self.host.showMinimized)
-        menu.addAction('最大化', self.host.showMaximized).setEnabled(self.maximize.isVisible() and not self.host.isMaximized())
+        menu.addAction('最大化', self.maximize.activate).setEnabled(self.maximize.isVisible() and not self.host.isMaximized())
         menu.addSeparator()
         menu.addAction('关闭', self.host.close)
         menu.exec(event.globalPos())
@@ -221,30 +230,35 @@ class NativeFrameFilter(QAbstractNativeEventFilter):
         if chrome is None or not isValid(chrome) or not isValid(chrome.window):
             return False, 0
         window, user = chrome.window, ctypes.windll.user32
+        if msg.message not in (0x83, 0x84):
+            return False, 0
+        # Qt still reports maximized during the native restore calculation.
+        hwnd = ctypes.c_void_p(msg.hWnd)
+        maximized = user.IsZoomed(hwnd) or (not chrome.dialog and window.isMaximized())
         if msg.message == 0x83:  # WM_NCCALCSIZE, with either RECT or NCCALCSIZE_PARAMS
-            if (window.isMaximized() or user.IsZoomed(msg.hWnd)) and not window.isFullScreen():
+            if maximized and not window.isFullScreen():
                 class MonitorInfo(ctypes.Structure):
                     _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT),
                                 ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
                 info = MonitorInfo()
                 info.size = ctypes.sizeof(info)
                 user.MonitorFromWindow.restype = ctypes.c_void_p
-                monitor = user.MonitorFromWindow(msg.hWnd, 2)
+                monitor = user.MonitorFromWindow(hwnd, 2)
                 if user.GetMonitorInfoW(ctypes.c_void_p(monitor), ctypes.byref(info)):
                     rect = wintypes.RECT.from_address(msg.lParam)
                     rect.left, rect.top = info.work.left, info.work.top
                     rect.right, rect.bottom = info.work.right, info.work.bottom
             return True, 0
-        if msg.message != 0x84 or window.isFullScreen():  # WM_NCHITTEST
+        if window.isFullScreen():  # WM_NCHITTEST
             return False, 0
         rect = wintypes.RECT()
-        user.GetWindowRect(msg.hWnd, ctypes.byref(rect))
+        user.GetWindowRect(hwnd, ctypes.byref(rect))
         x = ctypes.c_short(msg.lParam & 0xffff).value
         y = ctypes.c_short((msg.lParam >> 16) & 0xffff).value
         border = max(5, round(6*window.devicePixelRatioF()))
         horizontal = window.minimumWidth() < window.maximumWidth()
         vertical = window.minimumHeight() < window.maximumHeight()
-        if not window.isMaximized():
+        if not maximized:
             left, right = horizontal and x < rect.left+border, horizontal and x >= rect.right-border
             top, bottom = vertical and y < rect.top+border, vertical and y >= rect.bottom-border
             hit = (13 if left else 14 if right else 12) if top else ((16 if left else 17 if right else 15) if bottom else (10 if left else 11 if right else 0))
@@ -252,7 +266,7 @@ class NativeFrameFilter(QAbstractNativeEventFilter):
                 return True, hit
         # Convert native physical pixels into Qt logical client coordinates.
         point = wintypes.POINT(x, y)
-        user.ScreenToClient(msg.hWnd, ctypes.byref(point))
+        user.ScreenToClient(hwnd, ctypes.byref(point))
         logical = QPoint(round(point.x/window.devicePixelRatioF()), round(point.y/window.devicePixelRatioF()))
         local = chrome.bar.mapFrom(window, logical)
         if chrome.bar.isVisible() and chrome.bar.rect().contains(local) and chrome.bar.draggable(local):

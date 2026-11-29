@@ -1,8 +1,48 @@
 import hashlib
-from PySide6.QtCore import Qt, QSize, QRectF
-from PySide6.QtGui import QPainter, QColor, QPalette, QPen
+from PySide6.QtCore import Qt, QSize, QRectF, QPointF
+from PySide6.QtGui import QPainter, QColor, QPalette, QPen, QPainterPath
 from PySide6.QtWidgets import QListWidget, QStyledItemDelegate, QWidget, QAbstractItemView
-from northdiary.ui.theme import color
+from northdiary.ui.theme import color, theme_name
+
+
+# Paper, cut edge and caption ink.
+PHOTO_PAPERS = {
+    'light': ('#e3e7db', '#b8c3b3', '#394a40'),
+    'cream': ('#e9ddc9', '#c9b69d', '#5c4837'),
+    'burgundy': ('#ecddd9', '#c6aea9', '#654047'),
+    'citrus': ('#e9dfc5', '#c6b78f', '#4d543a'),
+    'blue': ('#dee6ed', '#b4c6d4', '#374f64'),
+    'gray': ('#e0e2e1', '#b4bab9', '#464e50'),
+    'dark': ('#555751', '#74766d', '#ece8dc'),
+    'wine': ('#544247', '#805c63', '#f2e1e1'),
+    'radio': ('#304b5b', '#507180', '#d7e8e7'),
+    'letter': ('#efddaf', '#c8aa74', '#5c492f'),
+    'moss': ('#e1e4cd', '#b0bb9a', '#3e5035'),
+    'showa': ('#d7cea9', '#a69b78', '#48483a'),
+}
+
+
+def paint_botanical(painter, card):
+    painter.save()
+    painter.translate(card.right() - 20, card.bottom() - 6)
+    painter.setPen(QPen(QColor('#6a8051'), .85, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    stem = QPainterPath(QPointF(0, 0))
+    stem.cubicTo(3, -2, 8, -4, 12, -12)
+    stem.moveTo(4, -3)
+    stem.quadTo(0, -7, 0, -10)
+    stem.quadTo(5, -9, 4, -3)
+    stem.moveTo(6, -5)
+    stem.quadTo(11, -8, 15, -5)
+    stem.quadTo(10, -3, 6, -5)
+    stem.moveTo(9, -8)
+    stem.quadTo(6, -10, 7, -14)
+    stem.quadTo(10, -12, 9, -8)
+    painter.drawPath(stem)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor('#aa8955'))
+    painter.drawEllipse(QPointF(13, -13), 1.5, 1.35)
+    painter.restore()
 
 
 def photo_seed(item):
@@ -27,28 +67,44 @@ def paint_photo(painter, rect, item, selected=False, widget=None):
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(QColor(0, 0, 0, 45))
     painter.drawRoundedRect(card.translated(2, 3), 2, 2)
-    accent = color('#315c4d', widget) if widget else QColor('#315c4d')
-    painter.setBrush(accent if selected else QColor('#fffefa'))
-    painter.setPen(QPen(accent if selected else QColor('#d1cec5'), 1.5 if selected else .6))
-    painter.drawRoundedRect(card, 2, 2)
+    name = theme_name(widget) if widget else 'light'
+    paper, edge, ink = (QColor(value) for value in PHOTO_PAPERS.get(name, PHOTO_PAPERS['light']))
+    accent = color('#7d9b89', widget) if widget else QColor('#7d9b89')
+    painter.setBrush(paper)
+    painter.setPen(QPen(accent if selected else edge, 1.8 if selected else .8))
+    painter.drawRoundedRect(card, 3, 3)
     photo = card.adjusted(7, 7, -7, -25)
     pixmap = item.icon().pixmap(QSize(240, 240))
     if not pixmap.isNull():
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawPixmap(photo, pixmap, QRectF(pixmap.rect()))
     else:
-        painter.fillRect(photo, QColor('#d8d6ce'))
-    painter.setPen(QColor('#ffffff') if selected else QColor('#515852'))
+        painter.fillRect(photo, edge)
+    painter.setPen(QPen(edge, .6))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.drawRect(photo.adjusted(-.3, -.3, .3, .3))
+
+    botanical = name == 'moss' and width >= 52
+    print_marks = name in ('radio', 'showa') and width >= 52
+    caption = QRectF(card.left() + 5, card.bottom() - 21, width - 10, 18)
+    if botanical or print_marks:
+        caption.setRight(card.right() - 24)
+    painter.setPen(ink)
     font = painter.font()
     font.setPointSize(8)
     painter.setFont(font)
-    title = painter.fontMetrics().elidedText(item.text(), Qt.TextElideMode.ElideRight, round(width-10))
-    painter.drawText(QRectF(card.left()+5, card.bottom()-21, width-10, 18), Qt.AlignmentFlag.AlignCenter, title)
-    if widget:
-        from northdiary.ui.theme import theme_name
-        if theme_name(widget) == 'letter':
-            from northdiary.ui.letter_theme import paint_photo_tape
-            paint_photo_tape(painter, card)
+    title = painter.fontMetrics().elidedText(item.text(), Qt.TextElideMode.ElideRight, round(caption.width()))
+    painter.drawText(caption, Qt.AlignmentFlag.AlignCenter, title)
+    if name == 'letter':
+        from northdiary.ui.letter_theme import paint_photo_tape
+        paint_photo_tape(painter, card)
+    elif botanical:
+        paint_botanical(painter, card)
+    elif print_marks:
+        painter.setPen(QPen(ink, .8))
+        for length, offset in ((10, 0), (6, 3)):
+            end = QPointF(card.right() - 6, card.bottom() - 13 + offset)
+            painter.drawLine(end - QPointF(length, 0), end)
     painter.restore()
 
 
@@ -112,24 +168,27 @@ class ImageBoard(QListWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self.viewport())
-        from northdiary.ui.theme import theme_name
-        if theme_name(self) == 'letter':
+        name = theme_name(self)
+        if name == 'letter':
             from northdiary.ui.letter_theme import paint_letter_photos
             paint_letter_photos(self, painter)
             painter.end()
             super().paintEvent(event)
             return
-        if theme_name(self) == 'radio':
-            painter.fillRect(self.viewport().rect(), QColor('#112230'))
-            painter.setPen(QPen(QColor('#253b49'), .6))
+        if name in ('radio', 'showa'):
+            base, grid = ('#303630', '#474f43') if name == 'showa' else ('#112230', '#253b49')
+            painter.fillRect(self.viewport().rect(), QColor(base))
+            painter.setPen(QPen(QColor(grid), .6))
             for y in range(6, self.viewport().height(), 7):
                 painter.drawLine(5, y, self.viewport().width()-5, y)
             painter.end()
             super().paintEvent(event)
             return
         dark = self.palette().color(QPalette.ColorRole.Window).lightness() < 128
-        painter.fillRect(self.viewport().rect(), QColor('#303136' if dark else '#d9d5cb'))
-        painter.setPen(QPen(QColor('#3b3c40' if dark else '#ccc8be'), .6))
+        base, texture = {'moss': ('#dfe1d0', '#cbd0bb')}.get(
+            name, ('#303136', '#3b3c40') if dark else ('#d9d5cb', '#ccc8be'))
+        painter.fillRect(self.viewport().rect(), QColor(base))
+        painter.setPen(QPen(QColor(texture), .6))
         for y in range(5, self.viewport().height(), 10):
             for x in range(4, self.viewport().width(), 12):
                 offset = (x+y) % 5

@@ -13,7 +13,7 @@ from lxml import etree, html
 
 from northdiary.models import ExportSelection
 from northdiary.services.exporting import validate_selection
-from northdiary.services.typography import safe_typography, style_string
+from northdiary.services.typography import DIARY_LINE_HEIGHT, DIARY_LETTER_SPACING, safe_typography, style_string
 from northdiary.services.native_format import (
     FORMAT, FORMAT_VERSION, MAX_MANIFEST, MAX_MEMBER, MAX_TOTAL,
     article_record, image_type, validate_record,
@@ -72,6 +72,10 @@ def clean_body(source: str, resolve_image, resolve_image_link=None, preserve_pho
         target = etree.SubElement(parent, tag) if tag in ALLOWED else parent
         if tag in ALLOWED:
             typography = safe_typography(node)
+            # Qt otherwise treats the placeholder <br> in an empty paragraph as a second newline.
+            if (preserve_photo_links and tag == 'p'
+                    and re.search(r'(?:^|;)\s*-qt-paragraph-type\s*:\s*empty\s*(?:;|$)', node.get('style', ''))):
+                typography['-qt-paragraph-type'] = 'empty'
             if typography:
                 target.set('style', style_string(typography))
                 # Qt's HTML reader accepts align="justify" but ignores the
@@ -138,6 +142,35 @@ def clean_body(source: str, resolve_image, resolve_image_link=None, preserve_pho
     return body
 
 
+def read_epub_image(source):
+    """Return the bytes, media type and extension used in the portable book."""
+    if source.stat().st_size > MAX_MEMBER:
+        raise ValueError('单张图片过大，请使用小于 32 MiB 的图片')
+    content = source.read_bytes()
+    try:
+        media, suffix = image_type(content)
+    except ValueError:
+        from PySide6.QtCore import QByteArray, QBuffer, QIODevice
+        from PySide6.QtGui import QImageReader
+        reader = QImageReader(str(source))
+        if bytes(reader.format()).lower() not in (b'bmp', b'webp'):
+            raise
+        if reader.imageCount() > 1:
+            raise ValueError('请将动态 WebP 转成 GIF 后导出，以保留全部画面。')
+        reader.setAutoTransform(True)
+        image = reader.read()
+        output = QByteArray()
+        buffer = QBuffer(output)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if image.isNull() or not image.save(buffer, 'PNG'):
+            raise ValueError('图片转为 EPUB 用 PNG 时失败')
+        content = bytes(output)
+        if len(content) > MAX_MEMBER:
+            raise ValueError('转换后的图片超过 32 MiB，请先缩小图片')
+        media, suffix = 'image/png', '.png'
+    return content, media, suffix
+
+
 class EpubExporter:
     def __init__(self, repository, attachments):
         self.repository = repository
@@ -156,7 +189,9 @@ class EpubExporter:
         book.set_language('zh-CN')
         if selection.author.strip():
             book.add_author(selection.author.strip())
-        css = epub.EpubItem(uid='style', file_name='style.css', media_type='text/css', content=STYLE)
+        diary_spacing = f'\nbody {{ line-height: {DIARY_LINE_HEIGHT / 100:g}; letter-spacing: {DIARY_LETTER_SPACING:g}px; }}'
+        css = epub.EpubItem(uid='style', file_name='style.css', media_type='text/css',
+                            content=STYLE + diary_spacing.encode('ascii'))
         book.add_item(css)
         resources = {}
         resource_info = {}
@@ -188,11 +223,7 @@ class EpubExporter:
                 if not source_path.is_relative_to(root / 'attachments') or not source_path.is_file():
                     raise ValueError('图片路径超出托管附件目录：' + reference)
                 if path not in resources:
-                    if source_path.stat().st_size > MAX_MEMBER:
-                        raise ValueError('单张图片过大，请使用小于 32 MiB 的图片')
-                    content = source_path.read_bytes()
-                    # Only portable EPUB core image types; never trust file extensions.
-                    media, suffix = image_type(content)
+                    content, media, suffix = read_epub_image(source_path)
                     name = f'images/image-{len(resources) + 1}{suffix}'
                     book.add_item(epub.EpubItem(uid=f'image-{len(resources) + 1}',
                                               file_name=name, media_type=media, content=content))

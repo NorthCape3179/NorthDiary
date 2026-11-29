@@ -4,10 +4,12 @@ from PySide6.QtCore import QDate, QTimer, Qt, QUrl, QSize, QSettings
 from PySide6.QtGui import QAction, QFont, QImageReader, QKeySequence, QIcon, QDesktopServices
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabel, QPushButton,
-    QLineEdit, QDateEdit, QListWidget, QListWidgetItem, QComboBox, QFileDialog, QMessageBox, QInputDialog, QScrollArea, QFrame, QToolButton, QMenu, QStackedWidget,
+    QLineEdit, QListWidget, QListWidgetItem, QFileDialog, QMessageBox, QInputDialog, QScrollArea, QFrame, QToolButton, QMenu, QStackedWidget, QGridLayout, QSizePolicy,
 )
 
 from northdiary import __version__
+from northdiary.models import ArticleSummary, UNKNOWN_DATE
+from northdiary.storage.people import PeopleRepository
 from northdiary.services.attachments import AttachmentService
 from northdiary.services.epub import EpubExporter
 from northdiary.services.importing import EpubImporter
@@ -15,14 +17,15 @@ from northdiary.ui.export_dialog import ExportDialog
 from northdiary.services.backup import BackupService
 from northdiary.storage.repository import ArticleRepository
 from northdiary.ui.editor import ArticleEditor
-from northdiary.ui.theme import STYLE, apply_theme
+from northdiary.ui.theme import STYLE, apply_theme, color
 from northdiary.ui.image_viewer import ImageViewer, read_image
 from northdiary.ui.timeline import Timeline
 from northdiary.ui.radio_theme import RadioStation
 from northdiary.ui.letter_theme import LetterFooter
+from northdiary.ui.reference_themes import SidebarOrnament
 from northdiary.ui.tag_picker import TagPicker
 from northdiary.ui.article_list import ArticleList
-from northdiary.ui.controls import ComboBox as QComboBox, ButtonFeedback, FloatingPanel
+from northdiary.ui.controls import ComboBox as QComboBox, ButtonFeedback, FloatingPanel, SplitToolButton
 from northdiary.ui.trash_dialog import TrashDialog
 from northdiary.ui.icons import pin_icon, landscape_icon, date_sort_icon, ui_icon
 from northdiary.ui.season_background import SeasonPaper
@@ -71,6 +74,9 @@ class MainWindow(QMainWindow):
         self.resize(1280, 820)
         self.setMinimumSize(1000, 640)
         self.setStyleSheet(STYLE)
+        self.list_refresh_timer = QTimer(self)
+        self.list_refresh_timer.setSingleShot(True)
+        self.list_refresh_timer.timeout.connect(self.refresh_list)
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(900)
@@ -120,6 +126,8 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(frame)
         outer.setContentsMargins(20, 16, 20, 8)
         self.main_header = QWidget()
+        self.main_header.setObjectName('mainDiaryHeader')
+        self.main_header.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         header = QHBoxLayout(self.main_header)
         header.setContentsMargins(0, 0, 0, 0)
         header.addWidget(label('NorthDiary', 'brand'))
@@ -130,8 +138,10 @@ class MainWindow(QMainWindow):
         self.scene_button = self.button('秋日湖畔', self.toggle_scene)
         header.addWidget(self.scene_button)
         self.scene_controls = QWidget()
+        self.scene_controls.setObjectName('sceneControls')
         scene_tools = QHBoxLayout(self.scene_controls)
-        scene_tools.setContentsMargins(0, 0, 0, 0)
+        scene_tools.setContentsMargins(2, 0, 0, 0)
+        scene_tools.setSpacing(4)
         for title, command in (
             ('暂停 / 继续', 'pause'),
             ('全屏', 'fullscreen'),
@@ -147,10 +157,18 @@ class MainWindow(QMainWindow):
         self.scene_controls.hide()
         header.addStretch()
         self.header_tools = HeaderTools()
+        self.background_button = QToolButton()
+        self.background_button.setObjectName('articleTool')
+        self.background_button.setFixedSize(30, 30)
+        self.background_button.setIconSize(QSize(20, 20))
+        self.background_button.setCheckable(True)
+        self.background_button.setAccessibleName('季节背景')
+        self.background_button.clicked.connect(lambda checked: self.set_background(checked))
+        self.header_tools.add_widget(self.background_button)
         self.lyrics_button = QToolButton()
         self.lyrics_button.setObjectName('lyricsToggle')
         self.lyrics_button.setStyleSheet('QToolButton#lyricsToggle { background: transparent; border: none; border-radius: 6px; padding: 0; } QToolButton#lyricsToggle:hover { background: #e0e8db; } QToolButton#lyricsToggle:checked { background: #315c4d; } QToolButton#lyricsToggle:checked:hover { background: #416f5d; }')
-        self.lyrics_button.setFixedSize(24, 24)
+        self.lyrics_button.setFixedSize(30, 30)
         self.lyrics_button.setIconSize(QSize(18, 18))
         self.lyrics_button.setCheckable(True)
         self.lyrics_button.setAccessibleName('显示歌词')
@@ -158,48 +176,41 @@ class MainWindow(QMainWindow):
         self.lyrics_button.clicked.connect(self.toggle_lyrics)
         self.lyrics_button.toggled.connect(self.update_lyrics_icon)
         self.lyrics_button.toggled.connect(scene_lyrics.setChecked)
+        self.header_tools.add_widget(self.lyrics_button)
         self.lyrics_options_button = self.compact_button('lyrics', '歌词设置', self.toggle_lyrics_options)
         self.header_tools.add_widget(self.lyrics_options_button)
         self.lyrics_options = None
-        self.theme_mode_button = self.button('切换深色', lambda: self.set_theme(not bool(self.property('darkTheme'))))
-        self.theme_mode_button.setFixedWidth(96)
-        self.theme_mode_button.setAccessibleName('切换深浅主题')
-        self.theme_mode_button.hide()
-        self.theme_combo = QComboBox()
-        self.theme_combo.setFixedWidth(136)
-        self.theme_combo.setAccessibleName('主题配色')
-        self.theme_combo.setToolTip('选择当前深浅模式下的配色')
-        self.theme_combo.currentIndexChanged.connect(lambda _: self.choose_theme(self.theme_combo))
-        self.theme_combo.hide()
-        self.theme_button = self.compact_button('theme', '外观与主题')
-        self.theme_menu = QMenu(self.theme_button)
-        self.theme_mode_action = self.theme_menu.addAction('切换深浅模式', lambda: self.set_theme(not bool(self.property('darkTheme'))))
-        self.theme_menu.addSeparator()
+        self.theme_button = self.compact_button('theme', '外观与主题', self.choose_theme)
+        self.theme_mode_action = QAction(self)
+        self.theme_mode_action.triggered.connect(lambda: self.set_theme(not bool(self.property('darkTheme'))))
         from PySide6.QtGui import QActionGroup
         self.theme_group = QActionGroup(self)
         self.theme_actions = {}
         for title, key in [('鼠尾草绿白', 'light'), ('浅咖米白', 'cream'), ('酒红米白', 'burgundy'),
                            ('橙绿米白', 'citrus'), ('蓝与纯白', 'blue'), ('灰与浅灰', 'gray'),
-                           ('灰黑夜色', 'dark'), ('黑红夜色', 'wine'), ('午夜电台', 'radio'), ('纸间来信', 'letter')]:
-            action = self.theme_menu.addAction(title)
+                           ('灰黑夜色', 'dark'), ('黑红夜色', 'wine'), ('午夜电台', 'radio'), ('纸间来信', 'letter'),
+                           ('苔蘚与旧木', 'moss'), ('昭和电子仪器', 'showa')]:
+            action = QAction(title, self)
             action.setCheckable(True)
             self.theme_group.addAction(action)
             action.triggered.connect(lambda checked=False, value=key: self.set_theme(value in ('dark', 'wine', 'radio'), value))
             self.theme_actions[key] = action
-        self.theme_button.setMenu(self.theme_menu)
-        self.theme_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.header_tools.add_widget(self.theme_button)
-        self.settings_button = self.compact_button('settings', '设置')
+        from northdiary.ui.storage_actions import change_location
+        self.settings_button = self.compact_button('folder', '切换数据文件夹', lambda: change_location(self, False),
+                                                   button_type=SplitToolButton)
+        self.settings_button.setToolTip('切换数据文件夹；点箭头可打开当前目录或迁移日记')
+        self.settings_button.setProperty('splitMenu', True)
+        self.settings_button.setFixedWidth(48)
         settings_menu = QMenu(self.settings_button)
-        settings_menu.addAction('数据文件夹…', self.manage_data_location)
+        settings_menu.addAction('打开当前数据文件夹',
+                                lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.database.root))))
+        settings_menu.addAction('迁移当前数据到新文件夹…', lambda: change_location(self, True))
         self.settings_button.setMenu(settings_menu)
-        self.settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.settings_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.header_tools.add_widget(self.settings_button)
         self.random_memory_button = self.compact_button('random', '随机回忆', self.open_random_memory)
         self.header_tools.add_widget(self.random_memory_button)
-        self.save_state = label('已保存')
-        self.save_state.setToolTip('自动保存状态')
-        self.header_tools.add_widget(self.save_state)
         self.diary_save_button = self.compact_button('save', '保存  Ctrl+S', lambda: self.save(True))
         self.diary_save_button.setProperty('buttonTone', 'accent')
         self.header_tools.add_widget(self.diary_save_button)
@@ -215,6 +226,53 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.workspace_stack, 1)
         self.setCentralWidget(frame)
 
+        self.build_sidebar()
+        self.build_editor_area()
+        self.build_properties_panel()
+        self.splitter.setSizes([245, 690, 255])
+        status = self.statusBar()
+        directory = QLabel('数据目录：' + str(self.database.root))
+        directory.setToolTip(str(self.database.root))
+        directory.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        status.addWidget(directory, 1)
+        self.last_saved_at = ''
+        self.save_state = label('')
+        self.save_state.setWordWrap(False)
+        self.save_state.setContentsMargins(6, 0, 8, 0)
+        self.save_state.setToolTip('当前文章最后一次成功保存的时间')
+        status.addPermanentWidget(self.save_state)
+
+        for signal in (self.title.textChanged, self.date.dateChanged,
+                       self.editor.textChanged, self.categories.changed, self.tags.changed):
+            signal.connect(self.mark_dirty)
+        save_action = QAction('保存', self)
+        save_action.setShortcut(QKeySequence.StandardKey.Save)
+        save_action.triggered.connect(lambda: self.save(True))
+        self.addAction(save_action)
+        new_action = QAction('新建文章', self)
+        new_action.setShortcut(QKeySequence.StandardKey.New)
+        new_action.triggered.connect(self.new_article)
+        self.addAction(new_action)
+        self.diary_actions = (save_action, new_action)
+        fullscreen_action = QAction('切换全屏', self)
+        fullscreen_action.setShortcut(QKeySequence('F11'))
+        fullscreen_action.triggered.connect(self.toggle_fullscreen)
+        self.addAction(fullscreen_action)
+        exit_fullscreen = QAction('退出全屏', self)
+        exit_fullscreen.setShortcut(QKeySequence('Escape'))
+        exit_fullscreen.triggered.connect(self.leave_fullscreen)
+        self.addAction(exit_fullscreen)
+        from northdiary.ui.ai_studio import AIStudio
+        self.ai_studio = AIStudio(self.database, self)
+        self.ai_studio.articleRequested.connect(self.open_studio_article)
+        self.workspace_stack.addWidget(self.ai_studio)
+        from northdiary.ui.autumn_scene import AutumnScene
+        self.autumn_scene = AutumnScene(self.lyrics_board, self.lyrics_button, self)
+        self.autumn_scene.lyricsToggled.connect(self.set_scene_lyrics)
+        self.autumn_scene.fullscreenRequested.connect(self.set_scene_fullscreen)
+        self.workspace_stack.addWidget(self.autumn_scene)
+
+    def build_sidebar(self):
         sidebar = QWidget()
         sidebar.setObjectName('sidebar')
         left = QVBoxLayout(sidebar)
@@ -282,6 +340,7 @@ class MainWindow(QMainWindow):
         left.addWidget(self.article_list, 1)
         self.article_list.draftConfirmRequested.connect(self.confirm_article)
         self.draft_section = QWidget()
+        self.draft_section.setObjectName('draftSection')
         draft_layout = QVBoxLayout(self.draft_section)
         draft_layout.setContentsMargins(0, 0, 0, 0)
         draft_layout.setSpacing(2)
@@ -309,8 +368,12 @@ class MainWindow(QMainWindow):
         self.radio_station = RadioStation(sidebar)
         left.addWidget(self.radio_station)
         self.radio_station.hide()
+        self.theme_ornament = SidebarOrnament(sidebar)
+        left.addWidget(self.theme_ornament)
+        self.theme_ornament.hide()
         self.splitter.addWidget(sidebar)
 
+    def build_editor_area(self):
         paper = SeasonPaper()
         self.paper = paper
         paper.setObjectName('paper')
@@ -318,45 +381,6 @@ class MainWindow(QMainWindow):
         self.center_layout = center
         center.setContentsMargins(30, 12, 30, 20)
         center.setSpacing(6)
-        tool_band = QWidget()
-        band_layout = QVBoxLayout(tool_band)
-        band_layout.setContentsMargins(0, 0, 0, 0)
-        band_layout.setSpacing(0)
-        for_top = QFrame()
-        for_top.setObjectName('toolDivider')
-        for_top.setFixedHeight(1)
-        band_layout.addWidget(for_top)
-        tool_strip = QWidget()
-        tool_strip.setObjectName('articleTools')
-        tool_strip.setFixedHeight(26)
-        article_bar = QHBoxLayout(tool_strip)
-        article_bar.setContentsMargins(0, 0, 0, 0)
-        article_bar.setSpacing(4)
-        self.pin_button = QToolButton()
-        self.pin_button.setObjectName('articleTool')
-        self.pin_button.setFixedSize(24, 24)
-        self.pin_button.setIconSize(QSize(20, 20))
-        self.pin_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
-        self.pin_button.clicked.connect(self.toggle_pin)
-        self.pin_button.setCheckable(True)
-        self.pin_button.setAccessibleName('置顶文章')
-        article_bar.addWidget(self.pin_button)
-        self.background_button = QToolButton()
-        self.background_button.setObjectName('articleTool')
-        self.background_button.setFixedSize(24, 24)
-        self.background_button.setIconSize(QSize(20, 20))
-        self.background_button.setCheckable(True)
-        self.background_button.setAccessibleName('季节背景')
-        self.background_button.clicked.connect(lambda checked: self.set_background(checked))
-        article_bar.addWidget(self.background_button)
-        article_bar.addWidget(self.lyrics_button)
-        article_bar.addStretch()
-        band_layout.addWidget(tool_strip)
-        divider = QFrame()
-        divider.setObjectName('toolDivider')
-        divider.setFixedHeight(1)
-        band_layout.addWidget(divider)
-        center.addWidget(tool_band)
         row = QHBoxLayout()
         self.date_label = label('日期')
         row.addWidget(self.date_label)
@@ -385,15 +409,40 @@ class MainWindow(QMainWindow):
         self.title = QLineEdit()
         self.title.setObjectName('title')
         self.title.setPlaceholderText('给今天一个标题')
-        center.addWidget(self.title)
+        self.editor_heading = QGridLayout()
+        self.editor_heading.setContentsMargins(0, 0, 0, 0)
+        self.editor_heading.setVerticalSpacing(6)
+        self.editor_heading.setColumnStretch(0, 1)
+        self.editor_heading.addWidget(self.title, 0, 0)
+        center.addLayout(self.editor_heading)
         self.editor = ArticleEditor()
         self.format_toolbar = EditorToolbar(self.editor, self.configure_default_typography, preferences=self.font_preferences)
         self.bold = self.format_toolbar.bold
         self.italic = self.format_toolbar.italic
         self.underline = self.format_toolbar.underline
         self.center_button = self.format_toolbar.alignment
-        center.addWidget(self.format_toolbar)
-        self.indent_button = self.compact_button('indent', '自动缩进：各段首行缩进两个汉字', self.editor_indent)
+        self.editor_heading.addWidget(self.format_toolbar, 1, 0)
+        self.pin_button = QToolButton()
+        self.pin_button.setObjectName('articleTool')
+        self.pin_button.setFixedSize(34, 34)
+        self.pin_button.setIconSize(QSize(25, 25))
+        self.pin_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self.pin_button.clicked.connect(self.toggle_pin)
+        self.pin_button.setCheckable(True)
+        self.pin_button.setAccessibleName('置顶文章')
+        pin_column = QVBoxLayout()
+        pin_column.setContentsMargins(0, 0, 0, 4)
+        pin_column.addStretch()
+        pin_column.addWidget(self.pin_button)
+        self.editor_heading.addLayout(pin_column, 0, 1, 2, 1)
+        self.format_divider = QFrame()
+        self.format_divider.setObjectName('formatDivider')
+        self.format_divider.setFixedHeight(1)
+        center.addWidget(self.format_divider)
+        self.indent_button = self.compact_button('indent', '首行缩进：再次点击取消（未选中文字时应用于全文）', self.editor_indent)
+        self.indent_button.setCheckable(True)
+        self.editor.selectionChanged.connect(self.sync_indent_button)
+        self.editor.document().contentsChanged.connect(self.sync_indent_button)
         self.image_button = self.compact_button('image', '插入图片', self.insert_image)
         toolbar = self.format_toolbar.layout()
         toolbar.insertWidget(toolbar.count()-1, self.indent_button)
@@ -414,6 +463,7 @@ class MainWindow(QMainWindow):
         self.letter_footer.hide()
         self.splitter.addWidget(paper)
 
+    def build_properties_panel(self):
         properties = QWidget()
         properties.setObjectName('properties')
         right = QVBoxLayout(properties)
@@ -429,13 +479,33 @@ class MainWindow(QMainWindow):
         self.people_button = self.button('人物标签', self.pick_people)
         people_row.addWidget(self.people_button, 1)
         self.people_expand = QToolButton()
-        self.people_expand.setArrowType(Qt.ArrowType.RightArrow)
+        self.people_expand.setArrowType(Qt.ArrowType.DownArrow)
+        self.people_expand.setFixedSize(30, 30)
         self.people_expand.setCheckable(True)
         self.people_expand.setAccessibleName('展开人物引用（代号或头像）')
         self.people_expand.setToolTip('展开人物引用：可插入代号或小圆形头像')
         self.people_expand.toggled.connect(self.toggle_people_shortcuts)
         people_row.addWidget(self.people_expand)
         right.addLayout(people_row)
+        self.people_shortcuts = QScrollArea()
+        self.people_shortcuts.setWidgetResizable(True)
+        self.people_shortcuts.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.shortcut_body = QWidget()
+        shortcut_layout = QVBoxLayout(self.shortcut_body)
+        shortcut_layout.setContentsMargins(8, 8, 8, 8)
+        shortcut_layout.setSpacing(6)
+        shortcut_layout.addWidget(label('人物引用'))
+        self.person_reference_mode = QComboBox()
+        self.person_reference_mode.addItems(['引用代号', '引用头像'])
+        self.person_reference_mode.setAccessibleName('人物引用方式')
+        self.person_reference_mode.setToolTip('引用头像会在光标处插入 24 像素的小圆形头像')
+        shortcut_layout.addWidget(self.person_reference_mode)
+        self.shortcut_grid = QGridLayout()
+        shortcut_layout.addLayout(self.shortcut_grid, 1)
+        self.shortcut_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.people_shortcuts.setWidget(self.shortcut_body)
+        self.people_shortcuts.hide()
+        right.addWidget(self.people_shortcuts)
         self.timestamps = label('尚未选择文章')
         self.timestamps.setTextFormat(Qt.TextFormat.PlainText)
         right.addWidget(self.timestamps)
@@ -533,62 +603,9 @@ class MainWindow(QMainWindow):
         property_scroll.setWidget(properties)
         property_scroll.setMinimumWidth(240)
         self.splitter.addWidget(property_scroll)
-        self.people_shortcuts = QScrollArea()
-        self.people_shortcuts.setWidgetResizable(True)
-        self.people_shortcuts.setMinimumWidth(230)
-        self.people_shortcuts.setMaximumWidth(380)
-        self.shortcut_body = QWidget()
-        from PySide6.QtWidgets import QGridLayout
-        shortcut_layout = QVBoxLayout(self.shortcut_body)
-        shortcut_layout.addWidget(label('人物引用'))
-        self.person_reference_mode = QComboBox()
-        self.person_reference_mode.addItems(['引用代号', '引用头像'])
-        self.person_reference_mode.setAccessibleName('人物引用方式')
-        self.person_reference_mode.setToolTip('引用头像会在光标处插入 24 像素的小圆形头像')
-        shortcut_layout.addWidget(self.person_reference_mode)
-        self.shortcut_grid = QGridLayout()
-        shortcut_layout.addLayout(self.shortcut_grid, 1)
-        self.shortcut_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.people_shortcuts.setWidget(self.shortcut_body)
-        self.splitter.addWidget(self.people_shortcuts)
-        self.people_shortcuts.hide()
-        self.splitter.setSizes([245, 690, 255, 0])
-        self.statusBar().showMessage('数据目录：' + str(self.database.root))
 
-        for signal in (self.title.textChanged, self.date.dateChanged,
-                       self.editor.textChanged, self.categories.changed, self.tags.changed):
-            signal.connect(self.mark_dirty)
-        self.editor.currentCharFormatChanged.connect(self.sync_format_buttons)
-        self.editor.cursorPositionChanged.connect(self.sync_alignment_button)
-        save_action = QAction('保存', self)
-        save_action.setShortcut(QKeySequence.StandardKey.Save)
-        save_action.triggered.connect(lambda: self.save(True))
-        self.addAction(save_action)
-        new_action = QAction('新建文章', self)
-        new_action.setShortcut(QKeySequence.StandardKey.New)
-        new_action.triggered.connect(self.new_article)
-        self.addAction(new_action)
-        self.diary_actions = (save_action, new_action)
-        fullscreen_action = QAction('切换全屏', self)
-        fullscreen_action.setShortcut(QKeySequence('F11'))
-        fullscreen_action.triggered.connect(self.toggle_fullscreen)
-        self.addAction(fullscreen_action)
-        exit_fullscreen = QAction('退出全屏', self)
-        exit_fullscreen.setShortcut(QKeySequence('Escape'))
-        exit_fullscreen.triggered.connect(self.leave_fullscreen)
-        self.addAction(exit_fullscreen)
-        from northdiary.ui.ai_studio import AIStudio
-        self.ai_studio = AIStudio(self.database, self)
-        self.ai_studio.articleRequested.connect(self.open_studio_article)
-        self.workspace_stack.addWidget(self.ai_studio)
-        from northdiary.ui.autumn_scene import AutumnScene
-        self.autumn_scene = AutumnScene(self.lyrics_board, self.lyrics_button, self)
-        self.autumn_scene.lyricsToggled.connect(self.set_scene_lyrics)
-        self.autumn_scene.fullscreenRequested.connect(self.set_scene_fullscreen)
-        self.workspace_stack.addWidget(self.autumn_scene)
-
-    def compact_button(self, icon, tip, callback=None):
-        button = QToolButton(self)
+    def compact_button(self, icon, tip, callback=None, *, button_type=QToolButton):
+        button = button_type(self)
         button.setObjectName('articleTool')
         button.setFixedSize(30, 30)
         button.setIconSize(QSize(20, 20))
@@ -639,6 +656,7 @@ class MainWindow(QMainWindow):
         self.diary_save_button.setVisible(diary)
         self.save_state.setVisible(diary)
         self.random_memory_button.setVisible(diary and not self.outside)
+        self.background_button.setVisible(diary)
         self.lyrics_button.setVisible(diary)
         self.lyrics_options_button.setVisible(not studio)
         if self.lyrics_options:
@@ -743,20 +761,29 @@ class MainWindow(QMainWindow):
     def fail(self, error):
         QMessageBox.warning(self, '操作未完成', str(error))
 
-    def choose_theme(self, combo):
-        name = combo.currentData()
-        if name:
-            self.set_theme(name in ('dark', 'wine', 'radio'), name)
+    def choose_theme(self):
+        from northdiary.ui.theme_picker import ThemePicker
+        dialog = ThemePicker(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def set_theme(self, dark, name=None):
         if not name:
             name = self.ui_settings.value('last_dark_theme' if dark else 'last_light_theme', 'dark' if dark else 'light')
-        if name not in ('light', 'dark', 'cream', 'wine', 'burgundy', 'citrus', 'blue', 'gray', 'radio', 'letter'):
+        if name not in self.theme_actions:
             name = 'dark' if dark else 'light'
         dark = name in ('dark', 'wine', 'radio')
         apply_theme(self, dark, name)
-        self.timeline.set_radio(name == 'radio')
+        divider_tint = color('#75827a', self)
+        self.format_divider.setStyleSheet(
+            f'QFrame#formatDivider {{ background: rgba({divider_tint.red()}, {divider_tint.green()}, {divider_tint.blue()}, 36%); border: none; }}'
+        )
+        header_margins = (12, 5, 8, 5) if name in ('moss', 'showa') else (0, 0, 0, 0)
+        self.main_header.layout().setContentsMargins(*header_margins)
+        self.article_mode.setMinimumContentsLength(4 if name in ('moss', 'showa') else 6)
+        self.timeline.set_radio(name in ('radio', 'showa'), instrument=name == 'showa')
         self.radio_station.setVisible(name == 'radio')
+        self.theme_ornament.set_theme(name)
         self.letter_footer.setVisible(name == 'letter')
         for button, icon in self.compact_icons:
             button.setIcon(ui_icon(icon, self))
@@ -764,17 +791,6 @@ class MainWindow(QMainWindow):
         self.editor.refresh_link_colors()
         self.theme_actions[name].setChecked(True)
         self.theme_mode_action.setText('切换浅色模式' if dark else '切换深色模式')
-        choices = ([('灰黑夜色', 'dark'), ('黑红夜色', 'wine'), ('午夜电台', 'radio')] if dark else
-                   [('鼠尾草绿白', 'light'), ('浅咖米白', 'cream'), ('酒红米白', 'burgundy'),
-                    ('橙绿米白', 'citrus'), ('蓝与纯白', 'blue'), ('灰与浅灰', 'gray'), ('纸间来信', 'letter')])
-        self.theme_combo.blockSignals(True)
-        self.theme_combo.clear()
-        for title, key in choices:
-            self.theme_combo.addItem(title, key)
-        self.theme_combo.setCurrentIndex(self.theme_combo.findData(name))
-        self.theme_combo.blockSignals(False)
-        self.theme_mode_button.setText('切换浅色' if dark else '切换深色')
-        self.theme_mode_button.setToolTip('当前为深色，点击切换浅色' if dark else '当前为浅色，点击切换深色')
         self.ui_settings.setValue('dark', dark)
         self.ui_settings.setValue('theme_name', name)
         self.ui_settings.setValue('last_dark_theme' if dark else 'last_light_theme', name)
@@ -793,11 +809,6 @@ class MainWindow(QMainWindow):
         self.background_button.setToolTip('隐藏季节背景' if enabled else '显示季节背景')
         self.ui_settings.setValue('season_background', enabled)
         self.ui_settings.sync()
-
-    def sync_format_buttons(self, fmt):
-        self.bold.setChecked(fmt.fontWeight() >= QFont.Weight.Bold)
-        self.italic.setChecked(fmt.fontItalic())
-        self.underline.setChecked(fmt.fontUnderline())
 
     def configure_default_typography(self):
         dialog = DefaultTypographyDialog(self.default_body_font, self)
@@ -858,15 +869,19 @@ class MainWindow(QMainWindow):
         self.refresh_list()
 
     def update_date_background(self, *_):
-        self.paper.month_unknown = self.date.precision == 'year'
+        self.paper.month_unknown = self.date.precision in ('unknown', 'year')
         self.paper.set_article_date(self.date.date())
         self.paper.update()
+
+    def show_save_status(self, state=''):
+        saved = '上次保存  ' + self.last_saved_at if self.last_saved_at else ''
+        self.save_state.setText('  ·  '.join(part for part in (state, saved) if part))
 
     def mark_dirty(self, *_):
         if self.loading or not self.current_id or self.trash:
             return
         self.dirty = True
-        self.save_state.setText('待保存')
+        self.show_save_status('待保存')
         self.word_count.setText(f'{len(self.editor.toPlainText())} 字符')
         self.timer.start()
         self.update_image_actions()
@@ -876,47 +891,72 @@ class MainWindow(QMainWindow):
         if not self.dirty or not self.current_id:
             return True
         try:
-            self.save_state.setText('正在保存')
-            split = lambda text: text.replace('，', ',').split(',')
+            self.show_save_status('正在保存')
+            selection = self.organization_selection()
+            changes = [value if value != saved else None
+                       for value, saved in zip(selection, self.saved_organization)]
             self.repository.save(self.current_id, self.title.text(), self.date.text(),
                                  self.editor.toHtml(), self.editor.toPlainText(),
-                                 split(self.categories.text()), self.tags.normal_names, self.tags.temporary_names, self.person_ids)
+                                 *changes)
         except Exception as error:
-            self.save_state.setText('保存失败')
+            self.show_save_status('保存失败')
             self.statusBar().showMessage('保存失败 · 内容仍保留，请重试：' + str(error))
             if notify:
                 self.fail(error)
             return False
         self.dirty = False
-        self.save_state.setText('已保存')
         if self.statusBar().currentMessage().startswith('保存失败'):
-            self.statusBar().showMessage('数据目录：' + str(self.database.root))
-        self.refresh_categories()
-        QTimer.singleShot(0, self.refresh_list)
-        # Avoid a list rebuild while typing, preserving selection and focus.
-        for listing in (self.article_list, self.draft_list):
-            for index in range(listing.count()):
-                item = listing.item(index)
-                if item.data(Qt.ItemDataRole.UserRole) == self.current_id:
-                    text = self.item_text(self.repository.get(self.current_id))
+            self.statusBar().clearMessage()
+        article = self.repository.get(self.current_id)
+        self.last_saved_at = article.updated_at[:19].replace('T', ' ')
+        self.show_save_status()
+        self.update_timestamps(article)
+        previous_title, previous_date = self.saved_title_date
+        self.saved_title_date = article.title, article.diary_date
+        labels_changed = selection[:2] != self.saved_organization[:2]
+        self.saved_organization = selection
+        if labels_changed:
+            self.refresh_categories()
+        filtered_labels = (self.category or self.tag or self.selected_categories is not None
+                           or self.selected_tags is not None)
+        if (self.search.text().strip() or self.sort_key.startswith('updated_')
+                or (labels_changed and filtered_labels)
+                or (previous_title != article.title and self.sort_key == 'title')
+                or (previous_date != article.diary_date and
+                    (self.sort_key.startswith('diary_') or self.article_mode.currentData() == 'date'))):
+            self.list_refresh_timer.start(0)
+        else:
+            text = self.item_text(article)
+            for listing in (self.article_list, self.draft_list):
+                item = listing.currentItem()
+                if item is not None and item.data(Qt.ItemDataRole.UserRole) == article.id:
                     item.setText(text)
+                    item.setToolTip(text)
                     row = listing.itemWidget(item)
-                    if row is not None: row.label.setText(text)
-        self.update_properties()
+                    if row is not None:
+                        row.label.setText(text)
         return True
 
+    def organization_selection(self):
+        return (tuple(self.categories.names), tuple(self.tags.normal_names),
+                tuple(self.tags.temporary_names), tuple(self.person_ids))
+
     def item_text(self, article):
-        shown_date = '时间线之外' if self.repository.is_outside(article.id) else article.diary_date
-        if shown_date == '未知-未知-未知':
+        if isinstance(article, ArticleSummary):
+            outside, count = article.outside, article.character_count
+        else:
+            outside, count = self.repository.is_outside(article.id), len(article.body_text)
+        shown_date = '时间线之外' if outside else article.diary_date
+        if shown_date == UNKNOWN_DATE:
             shown_date = '日期未设置'
         elif shown_date.endswith('-未知-未知'):
             shown_date = shown_date.split('-')[0] + ' 年'
         elif shown_date.endswith('-未知'):
             shown_date = shown_date.rsplit('-', 1)[0]
-        return f'{article.title}\n{shown_date}  ·  {len(article.body_text)} 字符'
+        return f'{article.title}\n{shown_date}  ·  {count} 字符'
 
     def refresh_drafts(self):
-        rows = self.repository.list(all_spaces=True, drafts_only=True, sort='created_asc', pinned_first=False)
+        rows = self.repository.list(all_spaces=True, drafts_only=True, sort='created_asc', pinned_first=False, summaries=True)
         self.draft_list.blockSignals(True)
         try:
             keys = [article.id for article in rows]
@@ -1057,9 +1097,10 @@ class MainWindow(QMainWindow):
         self.refresh_list()
 
     def refresh_list(self):
+        self.list_refresh_timer.stop()
         self.article_list.blockSignals(True)
         self.article_list.clear()
-        rows = self.repository.list(self.search.text(), self.category, self.trash, tag=self.tag, sort=self.sort_key, all_spaces=True)
+        rows = self.repository.list(self.search.text(), self.category, self.trash, tag=self.tag, sort=self.sort_key, all_spaces=True, summaries=True)
         from northdiary.ui.label_filter_dialog import filter_articles
         rows = filter_articles(self.repository, rows, self.selected_categories, self.selected_tags)
         recent = self.article_mode.currentData() == 'recent'
@@ -1070,14 +1111,16 @@ class MainWindow(QMainWindow):
             normal = sorted((article for article in rows if not article.pinned), key=lambda article: positions[article.id])
             rows = pinned + normal
         elif self.article_mode.currentData() == 'date' and self.browse_date:
-            rows = [article for article in rows if not self.repository.is_outside(article.id) and matches_day(article.diary_date, self.browse_date)]
+            rows = [article for article in rows if not article.outside and matches_day(article.diary_date, self.browse_date)]
+        theme = self.property('colorTheme')
+        dark_rail = bool(self.property('darkTheme')) or theme in ('moss', 'showa')
         for article in rows:
             item = QListWidgetItem(self.item_text(article))
-            item.setToolTip(self.item_text(article))
+            item.setToolTip(item.text())
             item.setData(Qt.ItemDataRole.UserRole, article.id)
             item.setData(Qt.ItemDataRole.UserRole + 1, article.pinned)
             if article.pinned:
-                item.setIcon(pin_icon(True, bool(self.property('darkTheme')), self.devicePixelRatioF(), self.property('colorTheme')))
+                item.setIcon(pin_icon(True, dark_rail, self.devicePixelRatioF(), theme))
             self.article_list.addItem(item)
             if article.id == self.current_id:
                 self.article_list.setCurrentItem(item)
@@ -1154,8 +1197,8 @@ class MainWindow(QMainWindow):
         for widget in (self.timeline, self.date, self.date_label, self.date_scope_button, self.timeline_overview_button, self.people_archive_button, self.people_button, self.people_expand, self.random_memory_button):
             widget.setVisible(not self.outside)
         self.article_mode.model().item(1).setEnabled(not self.outside)
+        self.people_shortcuts.setVisible(not self.outside and self.people_expand.isChecked())
         if self.outside:
-            self.people_shortcuts.hide()
             self.reading_nav.hide()
         self.title.setPlaceholderText('给文章一个标题' if self.outside else '给今天一个标题')
 
@@ -1180,7 +1223,9 @@ class MainWindow(QMainWindow):
         ascending = direction == 'diary_asc'
         current = '过去到现在' if ascending else '现在到过去'
         following = '现在到过去' if ascending else '过去到现在'
-        self.date_sort_button.setIcon(date_sort_icon(ascending, bool(self.property('darkTheme')), self.devicePixelRatioF(), self.property('colorTheme')))
+        theme = self.property('colorTheme')
+        dark_rail = bool(self.property('darkTheme')) or theme in ('moss', 'showa')
+        self.date_sort_button.setIcon(date_sort_icon(ascending, dark_rail, self.devicePixelRatioF(), theme))
         self.date_sort_button.setAccessibleName('日期排序：' + current)
         recent = self.article_mode.currentData() == 'recent'
         self.date_sort_button.setEnabled(not recent)
@@ -1282,11 +1327,13 @@ class MainWindow(QMainWindow):
             self.refresh_list()
 
     def refresh_categories(self):
-        self.categories.set_catalog(self.repository.categories())
+        categories = self.repository.categories()
+        tags = self.repository.tags()
+        self.categories.set_catalog(categories)
         self.category_filter.blockSignals(True)
         self.category_filter.clear()
         self.category_filter.addItem('所有分类', None)
-        for name in self.repository.categories():
+        for name in categories:
             self.category_filter.addItem(name, name)
         index = self.category_filter.findData(self.category)
         self.category_filter.setCurrentIndex(max(0, index))
@@ -1294,11 +1341,11 @@ class MainWindow(QMainWindow):
         self.tag_filter.blockSignals(True)
         self.tag_filter.clear()
         self.tag_filter.addItem('所有标签', None)
-        for name in self.repository.tags():
+        for name in tags:
             self.tag_filter.addItem(name, name)
         self.tag_filter.setCurrentIndex(max(0, self.tag_filter.findData(self.tag)))
         self.tag_filter.blockSignals(False)
-        self.tags.set_catalog(self.repository.tags())
+        self.tags.set_catalog(tags)
 
     def change_tag(self):
         selected = self.tag_filter.currentData()
@@ -1347,6 +1394,8 @@ class MainWindow(QMainWindow):
         self.update_pin()
         self.dirty = False
         article = self.repository.get(article_id) if article_id else None
+        self.last_saved_at = article.updated_at[:19].replace('T', ' ') if article else ''
+        self.show_save_status()
         if article:
             self.outside = self.repository.is_outside(article.id)
             self.repository.outside = self.outside
@@ -1365,7 +1414,7 @@ class MainWindow(QMainWindow):
             self.ui_settings.setValue('recent_articles', self.recent_ids)
             self.ui_settings.sync()
             if self.article_mode.currentData() == 'recent':
-                QTimer.singleShot(0, self.refresh_list)
+                self.list_refresh_timer.start(0)
         self.title.setText(article.title if article else '')
         shown_date = article.diary_date if article else self.browse_date or QDate.currentDate().toString('yyyy-MM-dd')
         self.date.setText(shown_date)
@@ -1374,32 +1423,39 @@ class MainWindow(QMainWindow):
             self.timeline.setDate(self.date.date())
         self.editor.load_body(article.body_html if article else '', self.default_body_font)
         self.format_toolbar.sync_format(self.editor.currentCharFormat())
-        self.categories.setText('，'.join(self.repository.labels(article_id, 'categories')) if article else '')
+        self.categories.set_names(self.repository.labels(article_id, 'categories') if article else [])
         self.tags.set_values(self.repository.labels(article_id, 'tags') if article else [],
                              self.repository.temporary_tags(article_id) if article else [])
-        from northdiary.storage.people import PeopleRepository
-        self.person_ids = [p['id'] for p in PeopleRepository(self.database).for_article(article_id)] if article else []
+        self.person_ids = PeopleRepository(self.database).person_ids_for_article(article_id) if article else []
         self.refresh_people()
+        self.saved_organization = self.organization_selection()
+        self.saved_title_date = (article.title, article.diary_date) if article else (None, None)
         self.word_count.setText(f'{len(self.editor.toPlainText())} 字符')
         self.preview.setChecked(self.trash or reading)
         self.toggle_preview()
         self.delete_button.setText('恢复文章' if self.trash else '移入回收站')
         self.delete_button.setEnabled(article is not None)
-        self.update_properties()
+        self.update_properties(article)
         self.loading = False
 
-    def photo_attachments(self):
+    def photo_attachments(self, rows=None):
         import re
         if not self.current_id:
             return []
         avatar_paths = self.editor.person_avatar_paths()
         generated_avatar = r'人物头像-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png'
-        return [row for row in self.attachments.list(self.current_id)
+        if rows is None:
+            rows = self.attachments.list(self.current_id)
+        return [row for row in rows
                 if row['mime_type'].startswith('image/')
                 and row['relative_path'] not in avatar_paths
                 and not re.fullmatch(generated_avatar, row['name'], re.IGNORECASE)]
 
-    def update_properties(self):
+    def update_timestamps(self, article):
+        self.timestamps.setText('创建  ' + article.created_at[:19].replace('T', ' ') +
+                                '\n修改  ' + article.updated_at[:19].replace('T', ' '))
+
+    def update_properties(self, article=None):
         selected = self.selected_image_id() if hasattr(self, 'image_list') else None
         self.image_list.clear()
         self.attachment_list.clear()
@@ -1408,11 +1464,10 @@ class MainWindow(QMainWindow):
             self.timestamps.setText('尚未选择文章')
             self.update_image_actions()
             return
-        article = self.repository.get(self.current_id)
-        self.timestamps.setText('创建  ' + article.created_at[:19].replace('T', ' ') +
-                                '\n修改  ' + article.updated_at[:19].replace('T', ' '))
-        photo_ids = {row['id'] for row in self.photo_attachments()}
-        for attachment in self.attachments.list(self.current_id):
+        self.update_timestamps(article or self.repository.get(self.current_id))
+        rows = self.attachments.list(self.current_id)
+        photo_ids = {row['id'] for row in self.photo_attachments(rows)}
+        for attachment in rows:
             if attachment['mime_type'].startswith('image/'):
                 if attachment['id'] not in photo_ids:
                     continue
@@ -1441,6 +1496,7 @@ class MainWindow(QMainWindow):
         self.editor.setReadOnly(not editable)
         self.format_toolbar.set_editable(editable)
         self.format_toolbar.setVisible(not self.preview.isChecked())
+        self.format_divider.setVisible(not self.preview.isChecked())
         self.editor.set_end_marker_visible(bool(self.current_id) and self.preview.isChecked() and not self.trash)
         for widget in (self.title, self.date, self.categories, self.tags, self.bold,
                        self.italic, self.center_button, self.indent_button, self.image_button, self.attachment_button, self.people_button,
@@ -1556,29 +1612,11 @@ class MainWindow(QMainWindow):
         if not self.current_id or self.editor.isReadOnly():
             return
         self.editor.indent_paragraphs()
+        self.sync_indent_button()
         self.editor.setFocus()
 
-    def toggle_bold(self):
-        self.format_toolbar.emphasis('bold')
-
-    def sync_alignment_button(self):
-        self.format_toolbar.sync_alignment()
-
-    def toggle_center(self):
-        if not self.current_id or self.editor.isReadOnly():
-            return
-        centered = bool(self.editor.alignment() & Qt.AlignmentFlag.AlignHCenter)
-        cursor = self.editor.textCursor()
-        fmt = cursor.blockFormat()
-        fmt.setAlignment(Qt.AlignmentFlag.AlignLeft if centered else Qt.AlignmentFlag.AlignHCenter)
-        if not centered:
-            fmt.setTextIndent(0)
-        cursor.mergeBlockFormat(fmt)
-        self.sync_alignment_button()
-        self.editor.setFocus()
-
-    def toggle_italic(self):
-        self.format_toolbar.emphasis('italic')
+    def sync_indent_button(self):
+        self.indent_button.setChecked(self.editor.paragraphs_indented())
 
     def insert_image(self):
         if not self.current_id or self.editor.isReadOnly():
@@ -1586,36 +1624,32 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(self, '插入图片', '', '图片 (*.png *.jpg *.jpeg *.webp *.bmp)')
         if not path:
             return
-        compress = choose_image_compression(self)
-        if compress is None:
-            return
-        try:
-            reader = QImageReader(path)
-            if not reader.canRead():
-                raise ValueError('无法读取这张图片')
-            relative = self.attachments.add_image(self.current_id, Path(path), compress=compress)
-            attachment = next(row for row in self.attachments.list(self.current_id) if row['relative_path'] == relative)
-            self.editor.insert_image_link(attachment['id'], Path(path).stem)
-            self.update_properties()
-        except Exception as error:
-            self.fail(error)
+        self.import_attachment(path, insert_link=True)
 
     def add_attachment(self):
         if not self.current_id or self.editor.isReadOnly():
             return
         path, _ = QFileDialog.getOpenFileName(self, '添加附件')
         if path:
-            try:
-                if QImageReader(path).canRead():
-                    compress = choose_image_compression(self)
-                    if compress is None:
-                        return
-                    self.attachments.add_image(self.current_id, Path(path), compress=compress)
-                else:
-                    self.attachments.add(self.current_id, Path(path))
-                self.update_properties()
-            except Exception as error:
-                self.fail(error)
+            self.import_attachment(path, insert_link=False)
+
+    def import_attachment(self, path, *, insert_link):
+        source = Path(path)
+        try:
+            if QImageReader(str(source)).canRead():
+                compress = choose_image_compression(self)
+                if compress is None:
+                    return
+                relative = self.attachments.add_image(self.current_id, source, compress=compress)
+                if insert_link:
+                    self.editor.insert_image_link(Path(relative).stem, source.stem)
+            elif insert_link:
+                raise ValueError('无法读取这张图片')
+            else:
+                self.attachments.add(self.current_id, source)
+            self.update_properties()
+        except Exception as error:
+            self.fail(error)
 
     def selected_image_id(self):
         item = self.image_list.currentItem()
@@ -1624,10 +1658,11 @@ class MainWindow(QMainWindow):
     def open_image(self, attachment_id):
         if not self.current_id:
             return
-        images = self.photo_attachments()
+        rows = self.attachments.list(self.current_id)
+        images = self.photo_attachments(rows)
         if not any(row['id'] == attachment_id for row in images):
             # An inline avatar can still be opened explicitly, outside the photo gallery.
-            images = [row for row in self.attachments.list(self.current_id)
+            images = [row for row in rows
                       if row['id'] == attachment_id and row['mime_type'].startswith('image/')]
         index = next((i for i, row in enumerate(images) if row['id'] == attachment_id), None)
         if index is None:
@@ -1740,12 +1775,14 @@ class MainWindow(QMainWindow):
         GitHubDialog(self).exec()
 
     def refresh_people(self):
-        from northdiary.storage.people import PeopleRepository
-        people = PeopleRepository(self.database).list()
+        expanded = self.people_expand.isChecked() and not self.outside
+        people = PeopleRepository(self.database).reference_choices(include_avatars=expanded)
         keys = {p['id'] for p in people}
         self.person_ids = [key for key in self.person_ids if key in keys]
         self.people_button.setText(f'人物标签 · {len(self.person_ids)}')
         self.people_button.setToolTip('、'.join(p['name'] + '（' + p['code'] + '）' for p in people if p['id'] in self.person_ids) or '选择文章关联的人物')
+        if not expanded:
+            return
         while self.shortcut_grid.count():
             item = self.shortcut_grid.takeAt(0)
             if item.widget():
@@ -1760,20 +1797,21 @@ class MainWindow(QMainWindow):
                 button.setIcon(QIcon(QPixmap.fromImage(circular_avatar(person['avatar']))))
                 button.setIconSize(QSize(24, 24))
             button.setMaximumWidth(155)
-            button.setMinimumWidth(90)
+            button.setMinimumWidth(78)
             button.clicked.connect(lambda checked=False, key=person['id']: self.insert_person_reference(key))
             self.shortcut_grid.addWidget(button, i//2, i%2)
         if not people:
             self.shortcut_grid.addWidget(label('暂无人物，请先在左侧人物档案中新建。'), 0, 0, 1, 2)
+        content_height = self.shortcut_body.sizeHint().height() + 2*self.people_shortcuts.frameWidth()
+        self.people_shortcuts.setFixedHeight(min(230, max(96, content_height)))
 
     def toggle_people_shortcuts(self, expanded):
-        self.people_expand.setArrowType(Qt.ArrowType.LeftArrow if expanded else Qt.ArrowType.RightArrow)
-        self.people_shortcuts.setVisible(expanded)
+        self.people_expand.setArrowType(Qt.ArrowType.UpArrow if expanded else Qt.ArrowType.DownArrow)
+        self.people_expand.setAccessibleName('收起人物引用' if expanded else '展开人物引用')
+        self.people_expand.setToolTip('收起人物引用' if expanded else '展开人物引用：插入代号或头像')
         if expanded:
             self.refresh_people()
-            sizes = self.splitter.sizes()
-            if sizes[-1] < 100:
-                self.splitter.setSizes([max(160, sizes[0]), max(300, sizes[1]-230), max(220, sizes[2]), 230])
+        self.people_shortcuts.setVisible(expanded and not self.outside)
 
     def insert_person_code(self, code):
         if not self.current_id or self.editor.isReadOnly(): return
@@ -1782,7 +1820,6 @@ class MainWindow(QMainWindow):
 
     def insert_person_reference(self, key):
         if not self.current_id or self.editor.isReadOnly(): return
-        from northdiary.storage.people import PeopleRepository
         person = PeopleRepository(self.database).get(key)
         if self.person_reference_mode.currentIndex() == 0:
             self.insert_person_code(person['code']); return
@@ -1847,13 +1884,6 @@ class MainWindow(QMainWindow):
         dialog = MemoryDialog(self.repository, self.attachments, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.exec()
-
-    def manage_data_location(self):
-        if self.ai_studio.runtime.client.busy:
-            self.statusBar().showMessage('请先停止生成或等待完成，再切换数据文件夹。')
-            return
-        from northdiary.ui.storage_actions import manage_location
-        manage_location(self)
 
     def closeEvent(self, event):
         if not self.lyrics_board.shutdown():

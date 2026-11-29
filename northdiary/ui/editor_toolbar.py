@@ -1,14 +1,22 @@
 """Selection formatting and explicitly separate defaults for new diary entries."""
 from PySide6.QtCore import Qt, QSize, QPoint, QEvent
-from PySide6.QtGui import QFont, QTextCharFormat, QActionGroup, QKeySequence, QShortcut
+from PySide6.QtGui import QFont, QTextBlockFormat, QTextCharFormat, QTextCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QDoubleSpinBox, QToolButton,
-    QMenu, QDialog, QLabel, QDialogButtonBox, QFormLayout, QPushButton,
+    QDialog, QLabel, QDialogButtonBox, QFormLayout, QPushButton,
 )
 from northdiary.ui.font_picker import FontPicker
 from northdiary.ui.icons import ui_icon
 from northdiary.ui.controls import FloatingPanel
 from northdiary.ui.theme import themed_css, theme_name
+
+
+ALIGNMENTS = {
+    Qt.AlignmentFlag.AlignLeft: ('左对齐', 'align'),
+    Qt.AlignmentFlag.AlignHCenter: ('居中', 'align-center'),
+    Qt.AlignmentFlag.AlignRight: ('右对齐', 'align-right'),
+    Qt.AlignmentFlag.AlignJustify: ('两端对齐', 'align-justify'),
+}
 
 
 class TypographyPanel(FloatingPanel):
@@ -127,22 +135,23 @@ class EditorToolbar(QWidget):
             button.setCheckable(True)
             button.setStyleSheet(css)
             row.addWidget(button)
-        self.alignment = self.tool('', '段落对齐')
+        self.alignment = self.tool('', '段落对齐', self.toggle_alignment_panel)
         self.alignment.setIconSize(QSize(18, 18))
-        self.alignment.setIcon(ui_icon('align', self))
         self.alignment.setCheckable(True)
-        self.alignment.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.align_menu = QMenu(self.alignment)
-        self.align_group = QActionGroup(self)
-        self.align_actions = {}
-        for title, flag in [('左对齐', Qt.AlignmentFlag.AlignLeft), ('居中', Qt.AlignmentFlag.AlignHCenter),
-                            ('右对齐', Qt.AlignmentFlag.AlignRight), ('两端对齐', Qt.AlignmentFlag.AlignJustify)]:
-            action = self.align_menu.addAction(title)
-            action.setCheckable(True)
-            self.align_group.addAction(action)
-            action.triggered.connect(lambda checked=False, value=flag: self.set_alignment(value))
-            self.align_actions[flag] = action
-        self.alignment.setMenu(self.align_menu)
+        self.align_panel = FloatingPanel(self.alignment)
+        self.align_panel.setObjectName('alignmentPanel')
+        self.align_panel.installEventFilter(self)
+        align_row = QHBoxLayout(self.align_panel)
+        align_row.setContentsMargins(5, 5, 5, 5)
+        align_row.setSpacing(3)
+        self.align_buttons = {}
+        for flag, (title, _) in ALIGNMENTS.items():
+            button = self.tool('', title, lambda checked=False, value=flag: self.set_alignment(value))
+            button.setCheckable(True)
+            button.setIconSize(QSize(18, 18))
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            align_row.addWidget(button)
+            self.align_buttons[flag] = button
         row.addWidget(self.alignment)
         row.addStretch()
         for key, attribute in [('Ctrl+B', 'bold'), ('Ctrl+I', 'italic'), ('Ctrl+U', 'underline')]:
@@ -151,11 +160,27 @@ class EditorToolbar(QWidget):
             shortcut.activated.connect(lambda value=attribute: self.emphasis(value))
         editor.currentCharFormatChanged.connect(self.sync_format)
         editor.cursorPositionChanged.connect(self.sync_alignment)
+        editor.selectionChanged.connect(self.sync_underline)
+        editor.document().contentsChanged.connect(self.sync_underline)
+        editor.document().contentsChanged.connect(self.sync_alignment)
         self.sync_format(editor.currentCharFormat())
-        self.sync_alignment()
+        self.refresh_icons()
 
     def refresh_icons(self):
-        self.alignment.setIcon(ui_icon('align', self))
+        self.align_icons = {flag: ui_icon(icon, self) for flag, (_, icon) in ALIGNMENTS.items()}
+        for flag, button in self.align_buttons.items():
+            button.setIcon(self.align_icons[flag])
+        self.sync_alignment()
+
+    def toggle_alignment_panel(self):
+        if self.align_panel.isVisible() or self.editor.isReadOnly():
+            self.align_panel.hide()
+            self.alignment.setChecked(False)
+            return
+        self.font_panel.hide()
+        self.sync_alignment()
+        self.show_panel(self.align_panel, self.alignment)
+        self.align_buttons[self.paragraph_alignment()].setFocus()
 
     def toggle_font_panel(self):
         if self.font_panel.isVisible():
@@ -164,22 +189,27 @@ class EditorToolbar(QWidget):
         if self.editor.isReadOnly() or not self.font_button.isEnabled():
             self.font_button.setChecked(False)
             return
+        self.align_panel.hide()
         self.sync_format(self.editor.currentCharFormat())
+        self.show_panel(self.font_panel, self.font_button)
+
+    def show_panel(self, panel, anchor):
         name = theme_name(self)
-        self.font_panel.setProperty('colorTheme', name)
-        self.font_panel.setPalette(self.palette())
-        self.font_panel.setStyleSheet(themed_css('QFrame#typographyPanel { background: #fffefa; border: 1px solid #d6dfd1; border-radius: 8px; }', name in ('dark', 'wine'), name))
-        self.font_panel.adjustSize()
-        screen = self.font_button.screen().availableGeometry()
-        point = self.font_button.mapToGlobal(QPoint(0, self.font_button.height()+4))
-        if point.y()+self.font_panel.height() > screen.bottom()+1:
-            point.setY(self.font_button.mapToGlobal(QPoint(0, -self.font_panel.height()-4)).y())
-        self.font_panel.move(max(screen.left(), min(point.x(), screen.right()-self.font_panel.width()+1)),
-                             max(screen.top(), min(point.y(), screen.bottom()-self.font_panel.height()+1)))
-        self.font_panel.show()
-        self.font_panel.raise_()
-        self.font_panel.activateWindow()
-        self.font_button.setChecked(True)
+        panel.setProperty('colorTheme', name)
+        panel.setPalette(self.palette())
+        css = f'QFrame#{panel.objectName()} {{ background: #fffefa; border: 1px solid #d6dfd1; border-radius: 8px; }}'
+        panel.setStyleSheet(themed_css(css, name in ('dark', 'wine', 'radio'), name))
+        panel.adjustSize()
+        screen = anchor.screen().availableGeometry()
+        point = anchor.mapToGlobal(QPoint(0, anchor.height()+4))
+        if point.y()+panel.height() > screen.bottom()+1:
+            point.setY(anchor.mapToGlobal(QPoint(0, -panel.height()-4)).y())
+        panel.move(max(screen.left(), min(point.x(), screen.right()-panel.width()+1)),
+                   max(screen.top(), min(point.y(), screen.bottom()-panel.height()+1)))
+        panel.show()
+        panel.raise_()
+        panel.activateWindow()
+        anchor.setChecked(True)
 
     def open_defaults(self, callback):
         self.font_panel.hide()
@@ -189,6 +219,8 @@ class EditorToolbar(QWidget):
         if target is self.font_panel and event.type() == QEvent.Type.Hide:
             self.family.hidePopup()
             self.font_button.setChecked(False)
+        elif target is self.align_panel and event.type() == QEvent.Type.Hide:
+            self.alignment.setChecked(False)
         return super().eventFilter(target, event)
 
     def tool(self, text, tip, callback=None):
@@ -222,6 +254,30 @@ class EditorToolbar(QWidget):
         fmt.setFontPointSize(size)
         self.apply_format(fmt)
 
+    def selection_underlined(self):
+        cursor = self.editor.textCursor()
+        if not cursor.hasSelection():
+            return self.editor.currentCharFormat().fontUnderline()
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        found_text = False
+        for block in self.editor.paragraph_blocks():
+            fragments = block.begin()
+            while not fragments.atEnd():
+                fragment = fragments.fragment()
+                if fragment.position() >= end:
+                    break
+                if fragment.position() + fragment.length() > start:
+                    fmt = fragment.charFormat()
+                    if not fmt.isImageFormat():
+                        if not fmt.fontUnderline():
+                            return False
+                        found_text = True
+                fragments += 1
+        return found_text
+
+    def sync_underline(self):
+        self.underline.setChecked(self.selection_underlined())
+
     def emphasis(self, kind):
         current = self.editor.currentCharFormat()
         fmt = QTextCharFormat()
@@ -230,24 +286,38 @@ class EditorToolbar(QWidget):
         elif kind == 'italic':
             fmt.setFontItalic(not current.fontItalic())
         else:
-            fmt.setFontUnderline(not current.fontUnderline())
+            fmt.setFontUnderline(not self.selection_underlined())
         self.apply_format(fmt)
+        if kind == 'underline':
+            self.sync_underline()
 
     def set_alignment(self, alignment):
         if self.editor.isReadOnly():
             return
-        from PySide6.QtGui import QTextBlockFormat
+        self.align_panel.hide()
         fmt = QTextBlockFormat()
         fmt.setAlignment(alignment)
-        self.editor.textCursor().mergeBlockFormat(fmt)
+        cursor = QTextCursor(self.editor.document())
+        cursor.beginEditBlock()
+        for block in self.editor.paragraph_blocks():
+            if block.blockFormat().alignment() != alignment:
+                cursor.setPosition(block.position())
+                cursor.mergeBlockFormat(fmt)
+        cursor.endEditBlock()
         self.sync_alignment()
         self.editor.setFocus()
 
+    def paragraph_alignment(self):
+        alignment = self.editor.alignment() & Qt.AlignmentFlag.AlignHorizontal_Mask
+        return alignment if alignment in ALIGNMENTS else Qt.AlignmentFlag.AlignLeft
+
     def sync_alignment(self):
-        alignment = self.editor.alignment()
-        for flag, action in self.align_actions.items():
-            action.setChecked(bool(alignment & flag))
-        self.alignment.setChecked(bool(alignment & Qt.AlignmentFlag.AlignHCenter))
+        alignment = self.paragraph_alignment()
+        icon = self.align_icons[alignment]
+        if self.alignment.icon().cacheKey() != icon.cacheKey():
+            self.alignment.setIcon(icon)
+        for flag, button in self.align_buttons.items():
+            button.setChecked(flag == alignment)
 
     def sync_format(self, fmt):
         font = fmt.font().resolve(self.editor.document().defaultFont())
@@ -259,10 +329,11 @@ class EditorToolbar(QWidget):
         self.size.blockSignals(False)
         self.bold.setChecked(fmt.fontWeight() >= QFont.Weight.Bold)
         self.italic.setChecked(fmt.fontItalic())
-        self.underline.setChecked(fmt.fontUnderline())
+        self.sync_underline()
 
     def set_editable(self, editable):
         for widget in (self.font_button, self.family, self.size, self.bold, self.italic, self.underline, self.alignment):
             widget.setEnabled(editable)
         if not editable:
             self.font_panel.hide()
+            self.align_panel.hide()

@@ -10,7 +10,7 @@ from northdiary.models import ExportSelection
 from northdiary.services.attachments import AttachmentService
 from northdiary.services.backup import BackupService
 from northdiary.services.exporting import validate_selection
-from northdiary.storage.database import Database, SCHEMA, SCHEMA_VERSION
+from northdiary.storage.database import Database, MIGRATIONS, SCHEMA, SCHEMA_VERSION
 from northdiary.storage.repository import ArticleRepository
 
 
@@ -75,6 +75,40 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(snapshot.execute('PRAGMA user_version').fetchone()[0], 1)
             self.assertEqual(snapshot.execute('SELECT name FROM tags').fetchone()[0], '旧标签')
 
+    def test_historical_schemas_preserve_data_and_take_one_snapshot(self):
+        for version in range(3, SCHEMA_VERSION):
+            with self.subTest(version=version):
+                root = self.root / f'v{version}'
+                root.mkdir()
+                with closing(sqlite3.connect(root / 'northdiary.sqlite3')) as old:
+                    old.executescript(SCHEMA)
+                    for target in range(2, version + 1):
+                        old.executescript(MIGRATIONS[target])
+                    old.execute(f'PRAGMA user_version={version}')
+                    old.execute("INSERT INTO articles(id,title,diary_date,created_at,updated_at,body_text) "
+                                "VALUES('article','相遇','2020-01-01','2020-01-01','2020-01-01','原文')")
+                    if version >= 4:
+                        old.execute("INSERT INTO people(id,name,code) VALUES('person','小明','@M')")
+                        old.execute("INSERT INTO article_people VALUES('article','person')")
+                    old.commit()
+                for _ in range(2):
+                    with closing(Database(root)) as migrated:
+                        repo = ArticleRepository(migrated)
+                        self.assertEqual([a.id for a in repo.list()], ['article'])
+                        self.assertEqual(repo.get('article').body_text, '原文')
+                        self.assertFalse(repo.is_outside('article') or repo.is_draft('article'))
+                        self.assertEqual(migrated.connection.execute('PRAGMA user_version').fetchone()[0], SCHEMA_VERSION)
+                        linked = migrated.connection.execute(
+                            'SELECT p.name,p.code FROM people p JOIN article_people a ON a.person_id=p.id'
+                        ).fetchall()
+                        self.assertEqual([tuple(row) for row in linked], [('小明', '@M')] if version >= 4 else [])
+                snapshots = list((root / 'backups').glob('*.sqlite3'))
+                self.assertEqual(len(snapshots), 1)
+                self.assertTrue(snapshots[0].name.startswith(f'before-v{version + 1}-'))
+                with closing(sqlite3.connect(snapshots[0])) as before:
+                    self.assertEqual(before.execute('PRAGMA user_version').fetchone()[0], version)
+                    self.assertEqual(before.execute('SELECT title FROM articles').fetchone()[0], '相遇')
+
     def test_failed_relation_save_rolls_back_content(self):
         key = self.save_article()
         self.database.connection.execute('''CREATE TRIGGER reject_tag BEFORE INSERT ON tags
@@ -120,6 +154,17 @@ class StorageTests(unittest.TestCase):
             restored.close()
         with self.assertRaises(FileExistsError):
             BackupService(self.database).create(output)
+
+    def test_missing_attachment_blocks_publication_and_names_the_article(self):
+        key = self.save_article()
+        original = self.root / '海边.txt'
+        original.write_text('sample', encoding='utf-8')
+        relative = AttachmentService(self.database).add(key, original)
+        (self.database.root / relative).unlink()
+        target = self.root / '未完成.ndiary'
+        with self.assertRaisesRegex(ValueError, '《秋日 100%》.*海边'):
+            BackupService(self.database).create(target)
+        self.assertFalse(target.exists())
 
     def test_future_database_version_is_not_modified(self):
         root = self.root / 'future'

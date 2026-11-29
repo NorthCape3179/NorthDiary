@@ -8,7 +8,7 @@ class CategoryPicker(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.value = ''
+        self.names = []
         self.catalog = []
         self.combo = ComboBox()
         self.combo.setMinimumContentsLength(6)
@@ -25,16 +25,24 @@ class CategoryPicker(QWidget):
         row.addWidget(self.combo, 1); row.addWidget(self.add_button)
         self.refresh()
 
+    @property
+    def value(self):
+        return self.names[-1] if self.names else ''
+
     def text(self):
         return self.value
 
     def setText(self, text):
         names = [name.strip() for name in text.replace('，', ',').split(',') if name.strip()]
-        value = names[-1] if names else ''
-        changed = value != self.value
-        self.value = value
+        self.set_names(names[-1:])
+
+    def set_names(self, names):
+        names = list(names)
+        changed = names != self.names
+        self.names = names
         self.refresh()
-        if changed: self.changed.emit()
+        if changed:
+            self.changed.emit()
 
     def set_catalog(self, names):
         self.catalog = list(names); self.refresh()

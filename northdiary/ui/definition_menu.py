@@ -43,8 +43,8 @@ def delete_from_widget(owner, kind, name):
             continue
         if isinstance(widget, CategoryPicker) and kind == 'categories':
             widget.catalog = [n for n in widget.catalog if n != name]
-            if widget.value == name:
-                widget.setText('')
+            if name in widget.names:
+                widget.set_names(n for n in widget.names if n != name)
             widget.refresh()
         elif isinstance(widget, TagPicker) and kind == ('relationships' if widget.owner_label == '人物' else 'tags'):
             widget.catalog = [n for n in widget.catalog if n != name]

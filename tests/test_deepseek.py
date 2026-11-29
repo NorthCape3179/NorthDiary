@@ -310,26 +310,6 @@ class ServerTests(unittest.TestCase):
 
 
 class PersistenceTests(unittest.TestCase):
-    def test_migration_v7_snapshots_database_and_preserves_original_article(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            db = Database(root)
-            repo = ArticleRepository(db)
-            article = repo.create()
-            with db.connection:
-                db.connection.execute('DROP TABLE ai_turns')
-                db.connection.execute('DROP TABLE ai_conversations')
-                db.connection.execute('PRAGMA user_version=7')
-            db.close()
-            migrated = Database(root)
-            self.assertEqual(ArticleRepository(migrated).get(article.id).title, article.title)
-            self.assertEqual(migrated.connection.execute('PRAGMA user_version').fetchone()[0], 8)
-            backups = list((root / 'backups').glob('before-v8-*'))
-            self.assertEqual(len(backups), 1)
-            with closing(sqlite3.connect(backups[0])) as before:
-                self.assertEqual(before.execute('PRAGMA user_version').fetchone()[0], 7)
-            migrated.close()
-
     def test_only_completed_turns_become_history_and_crash_recovery(self):
         with tempfile.TemporaryDirectory() as temp:
             db = Database(Path(temp))

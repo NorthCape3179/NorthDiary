@@ -2,6 +2,7 @@ import re
 from PySide6.QtCore import Qt, QDate, Signal, QSize
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QPen
 from PySide6.QtWidgets import QWidget, QDialog, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QLineEdit, QToolButton, QPushButton, QSpinBox, QAbstractSpinBox, QToolTip
+from northdiary.models import UNKNOWN_DATE
 from northdiary.ui.controls import ComboBox
 from northdiary.ui.theme import color, themed_css, theme_name
 
@@ -32,6 +33,7 @@ def parse_partial(text):
 
 
 def date_text(date, precision='day'):
+    if precision == 'unknown': return UNKNOWN_DATE
     if precision == 'year': return date.toString('yyyy') + '-未知-未知'
     if precision == 'month': return date.toString('yyyy-MM') + '-未知'
     return date.toString('yyyy-MM-dd')
@@ -277,6 +279,9 @@ class DateInput(QWidget):
         return date_text(self.selected, self.precision)
 
     def setText(self, text):
+        if text == UNKNOWN_DATE:
+            self.setDate(QDate.currentDate(), 'unknown')
+            return
         date, precision = parse_partial(text)
         self.setDate(date, precision)
 
@@ -290,6 +295,9 @@ class DateInput(QWidget):
         if changed: self.dateChanged.emit(self.selected)
 
     def commit(self):
+        if self.input.text().strip() == UNKNOWN_DATE:
+            self.setText(UNKNOWN_DATE)
+            return True
         date, precision = parse_partial(self.input.text())
         if date.isValid():
             self.setDate(date, precision)
@@ -299,7 +307,8 @@ class DateInput(QWidget):
         return False
 
     def open_calendar(self):
-        dialog = DateDialog(self.selected, self, '文章日期', self.precision, allow_partial=True)
+        precision = 'day' if self.precision == 'unknown' else self.precision
+        dialog = DateDialog(self.selected, self, '文章日期', precision, allow_partial=True)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.setDate(dialog.selected, dialog.precision)
 

@@ -10,6 +10,8 @@ import math
 class Timeline(QWidget):
     dateSelected = Signal(QDate)
     datePreviewed = Signal(QDate)
+    NORMAL_HEIGHT = 50
+    RADIO_HEIGHT = 64
     REST_SPACING = 34.0
     DRAG_SPACING = 24.0
 
@@ -23,13 +25,14 @@ class Timeline(QWidget):
         self.pressed = False
         self.dragging = False
         self.radio = False
+        self.instrument = False
         self.tune_dirty = False
         self.radio_dial = RadioDial(self)
         self.radio_dial.hide()
         self.radio_dial.dayStepped.connect(self.tune_days)
         self.radio_dial.tuningFinished.connect(self.finish_tuning)
         self.setMinimumWidth(160)
-        self.setFixedHeight(40)
+        self.setFixedHeight(self.NORMAL_HEIGHT)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setToolTip('拖动浏览日期，超过三天后轻微平滑缩放；轻点打开日历')
         self.setAccessibleName('文章时间线')
@@ -45,17 +48,20 @@ class Timeline(QWidget):
         self.zoom_timer.setInterval(16)
         self.zoom_timer.timeout.connect(self.animate_zoom)
 
-    def set_radio(self, enabled):
+    def set_radio(self, enabled, *, instrument=False):
         self.radio = bool(enabled)
+        self.instrument = self.radio and instrument
+        self.radio_dial.instrument = self.instrument
+        self.radio_dial.update()
         self.radio_dial.setVisible(self.radio)
         self.setMinimumWidth(220 if self.radio else 160)
-        self.setFixedHeight(56 if self.radio else 40)
-        self.radio_dial.move(self.width()-57, 2)
+        self.setFixedHeight(self.RADIO_HEIGHT if self.radio else self.NORMAL_HEIGHT)
+        self.radio_dial.move(self.width()-57, (self.height() - self.radio_dial.height()) // 2)
         self.update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.radio_dial.move(self.width()-57, 2)
+        self.radio_dial.move(self.width()-57, (self.height() - self.radio_dial.height()) // 2)
 
     def tune_days(self, days):
         date = self.selected.addDays(days)
@@ -116,7 +122,7 @@ class Timeline(QWidget):
         if self.radio:
             painter = QPainter(self)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            paint_tuner(self, painter)
+            paint_tuner(self, painter, instrument=self.instrument)
             return
         colors = {value: color(value, self) for value in ('#dce2d8', '#e9eee7', '#f1f3ed', '#c5d2c5', '#a1b3a4', '#788b7c', '#d1e1d3', '#315c4d', '#244d42')}
         QColor = colors.__getitem__
@@ -126,7 +132,7 @@ class Timeline(QWidget):
         painter.setBrush(QColor('#e9eee7') if self.pressed else QColor('#f1f3ed'))
         painter.drawRoundedRect(QRectF(.5, .5, self.width()-1, self.height()-1), 10, 10)
         mid = self.width()/2
-        y = 25
+        y = self.height() - 20
         painter.setPen(QPen(QColor('#c5d2c5'), 1))
         painter.drawLine(QPointF(12, y), QPointF(self.width()-12, y))
         half = self.width()/2/self.spacing
@@ -144,7 +150,7 @@ class Timeline(QWidget):
             painter.drawLine(QPointF(x, y-4 if major else y-2), QPointF(x, y+3))
             if major:
                 painter.setPen(QColor('#788b7c'))
-                painter.drawText(QRectF(x-22, 28, 44, 11), Qt.AlignmentFlag.AlignCenter,
+                painter.drawText(QRectF(x-22, y+3, 44, self.height()-y-4), Qt.AlignmentFlag.AlignCenter,
                                  date.toString('M/d') if date.day() == 1 else str(date.day()))
         pointer = mid + (self.position_days-self.view_center)*self.spacing
         painter.setPen(Qt.PenStyle.NoPen)
@@ -154,7 +160,7 @@ class Timeline(QWidget):
         painter.drawEllipse(QPointF(pointer, y), 3, 3)
         painter.setPen(QColor('#244d42'))
         caption_x = max(4, min(self.width()-104, pointer-50))
-        painter.drawText(QRectF(caption_x, 2, 100, 20), Qt.AlignmentFlag.AlignCenter, self.selected.toString('yyyy / MM / dd'))
+        painter.drawText(QRectF(caption_x, 2, 100, y-7), Qt.AlignmentFlag.AlignCenter, self.selected.toString('yyyy / MM / dd'))
 
     def setDate(self, date):
         self.tune_dirty = False

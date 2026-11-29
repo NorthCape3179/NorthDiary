@@ -1,6 +1,6 @@
 # NorthDiary · 秋日湖畔 0.3.0
 
-独立动态像素湖畔场景，已接入 NorthDiary Windows 脚本版。此次更新重点是分层美术、构图、歌词可读性和桌面按钮位置，原测试版说明保存在 README.original-test.md。
+独立动态像素湖畔场景，已接入 NorthDiary Windows 脚本版。此次更新重点是分层美术、构图、歌词可读性和桌面按钮位置。
 
 ## 直接使用
 

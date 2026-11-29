@@ -91,7 +91,8 @@
 
 .native-scene .toolbar, .native-scene .fullscreen-controls { display: none; }
 
-/* Fill the physical screen with the scene, preserving its aspect ratio. */
+/* Cover the desktop workspace in both windowed and full-screen modes. */
+.native-scene.focus-scene #viewport,
 .native-fullscreen #viewport {
   width: max(100vw, 177.777778vh) !important;
   height: max(56.25vw, 100vh) !important;

@@ -1,23 +1,18 @@
 from contextlib import closing
 from pathlib import Path
-from PySide6.QtCore import QSettings, QStandardPaths, QLockFile, QUrl
-from PySide6.QtGui import QDesktopServices, QCursor
-from PySide6.QtWidgets import QMenu, QFileDialog, QMessageBox
+from PySide6.QtCore import QSettings, QStandardPaths, QLockFile
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 from northdiary.ui.data_location import validate_location
 from northdiary.services.storage_location import copy_data
 
 
-def manage_location(window):
-    popup = QMenu(window)
-    popup.addAction('打开当前数据文件夹', lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(window.database.root))))
-    popup.addAction('切换到已有数据文件夹…', lambda: change_location(window, False))
-    popup.addAction('迁移当前数据到新文件夹…', lambda: change_location(window, True))
-    popup.exec(QCursor.pos())
-
-
 def change_location(window, migrate):
+    if window.ai_studio.runtime.client.busy:
+        window.statusBar().showMessage('请先停止生成或等待完成，再切换数据文件夹。', 5000)
+        return
     if not window.save(True): return
-    path = QFileDialog.getExistingDirectory(window, '选择空文件夹以迁移当前数据' if migrate else '选择已有数据文件夹')
+    title = '选择空文件夹以迁移当前数据' if migrate else '选择已有数据文件夹'
+    path = QFileDialog.getExistingDirectory(window, title, str(window.database.root.parent))
     if not path: return
     try:
         target = validate_location(path, existing=not migrate)
@@ -41,6 +36,8 @@ def change_location(window, migrate):
                     raise ValueError('目标数据库校验未通过。')
         if QMessageBox.question(window, '迁移数据' if migrate else '切换数据',
                 ('将复制全部日记和附件，保留原文件夹。' if migrate else '将打开所选文件夹里的日记，当前日记保留在原处。') + '\n完成后会重新打开主窗口，是否继续？') != QMessageBox.StandardButton.Yes:
+            return
+        if not window.ai_studio.runtime.save_pending_edits():
             return
         if migrate:
             copy_data(window.database, target)

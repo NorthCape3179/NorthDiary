@@ -1,9 +1,44 @@
-from PySide6.QtCore import QObject, QEvent, Qt, QVariantAnimation, QPointF, QRectF, QPoint, QSize
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette
-from PySide6.QtWidgets import QWidget, QPushButton, QAbstractButton, QComboBox, QApplication, QFrame, QListView, QVBoxLayout, QStyledItemDelegate
+from PySide6.QtCore import QObject, QEvent, Qt, QVariantAnimation, QPointF, QRectF, QRect, QPoint, QSize
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QIcon, QPen
+from PySide6.QtWidgets import QWidget, QPushButton, QAbstractButton, QComboBox, QApplication, QFrame, QListView, QVBoxLayout, QStyledItemDelegate, QToolButton, QStyleOptionToolButton, QStyle
 from northdiary.ui.theme import color, style_local, themed_css, theme_name
 import math
 from shiboken6 import isValid
+
+
+class SplitToolButton(QToolButton):
+    """Paint one surface while Qt handles the two native click targets."""
+
+    def paintEvent(self, event):
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        arrow = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ToolButton, option, QStyle.SubControl.SC_ToolButtonMenu, self)
+        main = self.rect()
+        if self.layoutDirection() == Qt.LayoutDirection.RightToLeft:
+            main.setLeft(arrow.right() + 1)
+        else:
+            main.setRight(arrow.left() - 1)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.isEnabled() and (self.underMouse() or self.hasFocus() or self.isDown()):
+            painter.setPen(QPen(color('#7d9b89', self), 1))
+            painter.setBrush(color('#d3e2d2' if self.isDown() else '#e0e8db', self))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 6, 6)
+
+        target = QRect(QPoint(), self.iconSize())
+        target.moveCenter(main.center())
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        self.icon().paint(painter, target, Qt.AlignmentFlag.AlignCenter, mode)
+        point = QRectF(arrow).center()
+        painter.setPen(QPen(color('#526959' if self.isEnabled() else '#a0aaa0', self), 1.5,
+                            Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        chevron = QPainterPath()
+        chevron.moveTo(point + QPointF(-3, -1.5))
+        chevron.lineTo(point + QPointF(0, 1.5))
+        chevron.lineTo(point + QPointF(3, -1.5))
+        painter.drawPath(chevron)
 
 
 class PopupDelegate(QStyledItemDelegate):

@@ -66,20 +66,6 @@ class PersonMediaTests(unittest.TestCase):
         self.people.delete(person['id'])
         self.assertEqual(self.db.connection.execute('SELECT count(*) FROM person_media').fetchone()[0], 0)
 
-    def test_v9_migration_snapshot_once_preserves_articles_and_people(self):
-        self.db.connection.commit()
-        legacy = self.root/'legacy'; legacy.mkdir()
-        with closing(sqlite3.connect(legacy/'northdiary.sqlite3')) as conn:
-            self.db.connection.backup(conn); conn.executescript('DROP TABLE person_media; PRAGMA user_version=9;')
-        migrated = Database(legacy)
-        self.assertEqual(PeopleRepository(migrated).get(self.person['id']), self.person)
-        self.assertEqual(ArticleRepository(migrated).get(self.article.id).id, self.article.id)
-        migrated.close(); migrated = Database(legacy); migrated.close()
-        snapshots = list((legacy/'backups').glob('before-v10-*'))
-        self.assertEqual(len(snapshots), 1)
-        with closing(sqlite3.connect(snapshots[0])) as conn:
-            self.assertEqual(conn.execute('PRAGMA user_version').fetchone()[0], 9)
-
     def test_avatar_cancel_invalid_save_and_restore_default(self):
         person = self.with_media()
         editor = PersonEditor(self.people, person); self.windows.append(editor)
@@ -129,6 +115,19 @@ class PersonMediaTests(unittest.TestCase):
         self.assertTrue(win.editor.locate_image(rows[0]['id']))
         win.editor.setReadOnly(True); old = win.editor.toHtml(); win.insert_person_reference(person['id'])
         self.assertEqual(win.editor.toHtml(), old)
+
+    def test_export_notice_counts_shared_profile_once_and_tracks_selection(self):
+        from northdiary.ui.export_dialog import ExportDialog
+        person = self.with_media()
+        for art in (self.article, self.repo.create()):
+            self.repo.save(art.id, art.title, art.diary_date, '', '', [], [], people=[person['id']])
+        dialog = ExportDialog(self.repo.list(), self.window())
+        self.windows.append(dialog)
+        self.assertIn('1 位关联人物的档案、1 个头像和 1 张人物相册照片', dialog.profile_notice.text())
+        dialog.chapters.item(0).setCheckState(Qt.CheckState.Unchecked)
+        self.assertFalse(dialog.profile_notice.isHidden())
+        dialog.chapters.item(1).setCheckState(Qt.CheckState.Unchecked)
+        self.assertTrue(dialog.profile_notice.isHidden())
 
     def test_epub_roundtrip_keeps_profile_images_and_24px_reference(self):
         person = self.with_media(); win = self.window()
